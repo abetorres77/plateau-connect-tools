@@ -1,0 +1,9 @@
+{
+  "title": "PEI Inverts",
+  "url": "https://abetorres77.github.io/plateau-connect-tools/inverts.html",
+  "icon": "https://abetorres77.github.io/plateau-connect-tools/icon.png",
+  "description": "Invert elevations and pipe slopes in and out of every structure, read from the Civil 3D pipe network models loaded in the 3D Viewer. Export to Excel.",
+  "extensionType": ["3dviewer"],
+  "type": "panel",
+  "enabled": true
+}
