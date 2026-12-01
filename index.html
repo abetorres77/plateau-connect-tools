@@ -248,6 +248,24 @@
     </div>
   </div>
 
+  <div id="view-inverts">
+    <div class="card">
+      <h2>Inverts &mdash; invert elevations and slopes in and out of every structure</h2>
+      <p class="muted">Reads the Civil 3D pipe network models loaded in the <strong>3D Viewer</strong> and lists, for every manhole / structure, the invert elevation and slope of each pipe coming <strong>in</strong> and going <strong>out</strong>, with rim elevation, pipe size and the structure at the other end. Click a row to select and zoom to the structure and pipe; copy the table to Excel or export CSV.</p>
+      <p>Because it reads the models in the viewer, the tool runs inside the 3D Viewer rather than on this page:</p>
+      <ol class="steps">
+        <li>Open the 3D Viewer and load the storm / sanitary model(s).</li>
+        <li>Click the <strong>Plateau Tools</strong> icon (black &amp; gold) at the bottom of the viewer&#39;s left toolbar and pick <strong>Inverts</strong>.</li>
+        <li>Tick the models, then <strong>Read inverts</strong>.</li>
+      </ol>
+      <div class="row">
+        <button id="btn-open-viewer-inverts">Open the 3D Viewer</button>
+        <span class="muted">Opens this project&#39;s 3D Viewer with Inverts as the active tool.</span>
+      </div>
+      <div id="inverts-status" class="muted"></div>
+    </div>
+  </div>
+
   <div id="view-launcher" style="display:none">
     <div class="card">
       <h2>Plateau Tools</h2>
@@ -256,6 +274,7 @@
       <div class="row"><button class="launch" data-tool="points" style="width:100%;text-align:left">Point Search<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Find points by number or description and zoom to them</span></button></div>
       <div class="row"><button class="launch" data-tool="props" style="width:100%;text-align:left">Object Properties<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Description, material, size, layer, elevations and coordinates of the selected objects</span></button></div>
       <div class="row"><button class="launch" data-tool="completion" style="width:100%;text-align:left">Progress %<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Percent complete: proposed model vs as-built model, by pipe length and structure count</span></button></div>
+      <div class="row"><button class="launch" data-tool="inverts" style="width:100%;text-align:left">Inverts<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Invert elevations and slopes in and out of every structure, from the loaded pipe network models</span></button></div>
       <div class="row"><button class="launch" data-tool="paving" style="width:100%;text-align:left">Paving &amp; Concrete<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Asphalt SF / SY / tons, sidewalk and slab SF / CY, curb LF by type from the loaded models</span></button></div>
       <div class="row"><button class="launch" data-tool="install" style="width:100%;text-align:left">Tracker<br><span class="muted" style="font-weight:400;color:#fff;opacity:.85">Save an installation date and color on objects in Connect, export what is installed to Excel, color by any property</span></button></div>
     </div>
@@ -284,7 +303,7 @@ const $ = (id) => document.getElementById(id);
 const setStatus = (msg, cls = "") => { const s = $("status"); s.textContent = msg; s.className = cls; };
 
 function show(view) {
-  for (const v of ["connecting", "extractor", "convert", "qto", "points", "props", "completion", "paving", "install", "about", "launcher"]) {
+  for (const v of ["connecting", "extractor", "convert", "qto", "points", "props", "completion", "inverts", "paving", "install", "about", "launcher"]) {
     $("view-" + v).style.display = (v === view) ? "block" : "none";
   }
 }
@@ -308,6 +327,7 @@ async function init() {
       else if (cmd === "points") show("points");
       else if (cmd === "props") show("props");
       else if (cmd === "completion") show("completion");
+      else if (cmd === "inverts") show("inverts");
       else if (cmd === "paving") show("paving");
       else if (cmd === "install") show("install");
       else show("extractor");
@@ -334,7 +354,7 @@ async function init() {
     // the project page's "Open the 3D Viewer" buttons pre-select a tool through localStorage.
     let tool = "menu";
     try { tool = localStorage.getItem("plateau:viewerTool") || "menu"; localStorage.setItem("plateau:viewerTool", "menu"); } catch (e) { /* ignore */ }
-    if (tool === "qto" || tool === "points" || tool === "props" || tool === "completion" || tool === "paving" || tool === "install") { location.replace("./" + tool + ".html?v=" + Date.now()); return; }
+    if (tool === "qto" || tool === "points" || tool === "props" || tool === "completion" || tool === "inverts" || tool === "paving" || tool === "install") { location.replace("./" + tool + ".html?v=" + Date.now()); return; }
     show("launcher");
     return;
   }
@@ -349,6 +369,7 @@ async function init() {
       { title: "Point Search", icon: ICON, command: "points" },
       { title: "Object Properties", icon: ICON, command: "props" },
       { title: "Progress %", icon: ICON, command: "completion" },
+      { title: "Inverts", icon: ICON, command: "inverts" },
       { title: "Paving & Concrete", icon: ICON, command: "paving" },
       { title: "Tracker", icon: ICON, command: "install" },
       { title: "File Converter", icon: ICON, command: "convert" },
@@ -767,6 +788,7 @@ for (const b of document.querySelectorAll("button.launch")) b.addEventListener("
 $("btn-open-viewer-points").addEventListener("click", () => openViewer("points", $("points-status")));
 $("btn-open-viewer-props").addEventListener("click", () => openViewer("props", $("props-status")));
 $("btn-open-viewer-completion").addEventListener("click", () => openViewer("completion", $("completion-status")));
+$("btn-open-viewer-inverts").addEventListener("click", () => openViewer("inverts", $("inverts-status")));
 $("btn-open-viewer-paving").addEventListener("click", () => openViewer("paving", $("paving-status")));
 $("btn-open-viewer-install").addEventListener("click", () => openViewer("install", $("install-status")));
 $("btn-extract").addEventListener("click", extract);
