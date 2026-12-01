@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PEI Inverts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>
+  :root {
+    --navy: #252a2e; --blue: #0063a3; --blue-dark: #004f83; --orange: #f2c244; /* Plateau yellow accent */
+    --paper: #f1f1f6; --ink: #252a2e; --soft: #6a6e79; --line: #cbcdd6; --ok: #1e8a44; --err: #da212c; --warn: #9a6700;
+  }
+  * { box-sizing: border-box; }
+  input:focus, select:focus { outline: 2px solid var(--orange); outline-offset: 1px; border-color: var(--orange); }
+  button:hover:not(:disabled) { filter: brightness(.93); }
+  button.ghost:hover:not(:disabled) { background: var(--paper); filter: none; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Open Sans", "Segoe UI", -apple-system, sans-serif; font-size: 13px; line-height: 1.45; }
+  header { background: #fff; color: var(--ink); border-bottom: 1px solid var(--line); padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
+  header .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--orange); }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; flex: 1; }
+  header .ver { font-size: 10px; color: var(--soft); }
+  main { padding: 8px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 10px; margin-bottom: 8px; }
+  .card h2 { font-size: 13px; margin: 0 0 6px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: end; margin: 6px 0; }
+  label { display: block; font-size: 11px; color: var(--soft); margin-bottom: 2px; }
+  label.inline { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink); margin: 0; }
+  select, input[type="number"], input[type="search"] { font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--ink); max-width: 100%; }
+  input[type="number"] { width: 80px; }
+  button { font: inherit; font-weight: 600; padding: 6px 11px; border: none; border-radius: 4px; background: var(--blue); color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  button.small { padding: 3px 8px; font-size: 11px; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { font-size: 12px; color: var(--soft); min-height: 1.2em; margin-top: 4px; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); } #status.warn { color: var(--warn); }
+  .muted { color: var(--soft); font-size: 12px; }
+  .models { display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto; margin: 6px 0; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .tabs button { background: transparent; color: var(--soft); border-radius: 6px 6px 0 0; padding: 6px 10px; font-weight: 600; }
+  .tabs button.active { color: var(--navy); border-bottom: 2px solid var(--orange); }
+  .table-scroll { overflow: auto; max-height: 56vh; margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); position: sticky; top: 0; background: #fff; }
+  td.num, th.num { text-align: right; }
+  tr.sel { cursor: pointer; } tr.sel:hover td { background: #fffbe6; } tr.active td { background: #fdf1bf; }
+  tr.first td { border-top: 2px solid var(--soft); }
+  td.IN { background: #ddebf7; font-weight: 700; text-align: center; } td.OUT { background: #fce4d6; font-weight: 700; text-align: center; }
+  td.loc { color: var(--warn); }
+  .tiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .tile { flex: 1 1 100px; background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; }
+  .tile .t { font-size: 11px; color: var(--soft); } .tile .big { font-size: 20px; font-weight: 700; line-height: 1.2; }
+  [hidden] { display: none !important; }
+  .switch { display: flex; gap: 4px; }
+  .switch a { color: var(--ink); text-decoration: none; font-size: 11px; padding: 2px 9px; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+  .switch a.on { background: var(--orange); border-color: var(--orange); color: var(--ink); font-weight: 600; }
+  .switch a.close { font-weight: 700; padding: 2px 7px; }
+  @media (max-width: 420px) { main { padding: 6px; } .card { padding: 8px; } th, td { padding: 2px 4px; font-size: 11px; } }
+</style></head>
+<body>
+<header><div class="dot"></div><h1>Invert Elevations</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="ver" id="ver"></span></header>
+<main>
+  <div id="view-connecting" class="card">Connecting to Trimble Connect…</div>
+
+  <div id="app" hidden>
+    <div class="card">
+      <label>Pipe network models (Civil 3D storm / sanitary) loaded in the viewer</label>
+      <div class="models" id="models"></div>
+      <div class="row">
+        <div><label title="A pipe end that is not attached to a structure in the model is given to the nearest structure within this distance. 0 turns this off.">Attach loose pipe ends within (ft)</label><input type="number" id="tol" value="10" min="0" step="1"></div>
+        <button class="small ghost" id="refresh">Refresh models</button>
+      </div>
+      <div class="row">
+        <button id="run">Read inverts</button>
+        <button class="small ghost" id="copy" disabled>Copy for Excel</button>
+        <button class="small ghost" id="csv" disabled>CSV</button>
+      </div>
+      <div id="status"></div>
+    </div>
+
+    <div class="tiles" id="tiles" hidden>
+      <div class="tile"><div class="t">Structures</div><div class="big" id="t-str">-</div></div>
+      <div class="tile"><div class="t">Pipes</div><div class="big" id="t-pipes">-</div></div>
+      <div class="tile"><div class="t">Inverts in / out</div><div class="big" id="t-inv">-</div></div>
+    </div>
+
+    <div class="card" id="res-card" hidden>
+      <div class="tabs"><button class="active" data-tab="inv">Inverts by structure</button><button data-tab="pipes">Pipes</button></div>
+      <div class="row">
+        <input type="search" id="f-text" placeholder="Find structure or pipe…" style="flex:1;min-width:120px">
+        <span class="muted">Click a row to select and zoom in the viewer.</span>
+      </div>
+      <div class="muted" id="count"></div>
+      <div class="table-scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+      <p class="muted" style="margin:6px 0 0">IN = a pipe arriving at the structure (its low end). OUT = the pipe leaving it (its high end). <span style="color:var(--warn)">&asymp;</span> = pipe end not attached in the model, matched to the nearest structure by location.</p>
+    </div>
+  </div>
+</main>
+<script type="module">
+import * as WorkspaceAPI from "./trimbleconnect.workspace.api.js";
+
+const VERSION = "v2026.12.01a";
+const log = (...a) => console.log("[PEIInverts]", ...a);
+const $ = (id) => document.getElementById(id);
+const setStatus = (msg, cls = "") => { const s = $("status"); s.textContent = msg; s.className = cls; };
+const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+$("ver").textContent = VERSION;
+$("switch").querySelector("a").addEventListener("click", (ev) => { ev.preventDefault(); window.plateauGoMenu(); });
+
+// Two ways in: from the Plateau Tools menu (index.html adds ?v=...) or stand-alone through manifest-inverts.json.
+// Stand-alone there is no tools menu to go back to, so the menu links and the reopen redirect are switched off.
+const FROM_MENU = /[?&]v=/.test(location.search);
+if (!FROM_MENU) $("switch").hidden = true;
+
+// Connect keeps this iframe alive when the panel is closed from the rail icon; when it comes back after being hidden, show the tools menu.
+(function () {
+  let hiddenSince = null;
+  function goMenu() { try { localStorage.setItem("plateau:viewerTool", "menu"); } catch (e) { /* ignore */ } location.replace("./index.html?v=" + Date.now()); }
+  function poll() {
+    const r = document.documentElement.getBoundingClientRect();
+    const hidden = window.innerWidth === 0 || window.innerHeight === 0 || r.width === 0 || r.height === 0;
+    if (hidden) { if (hiddenSince == null) hiddenSince = Date.now(); return; }
+    if (hiddenSince != null && Date.now() - hiddenSince > 400) goMenu();
+    hiddenSince = null;
+  }
+  if (FROM_MENU) window.addEventListener("resize", poll);
+  if (FROM_MENU) setInterval(poll, 300);
+  window.plateauGoMenu = goMenu;
+})();
+$("close-tool").addEventListener("click", (ev) => { ev.preventDefault(); window.plateauGoMenu(); });
+
+const CHUNK = 250;
+const MM_PER_FT = 304.800609601;
+let API = null, models = [], knownIds = new Set();
+const cache = new Map();      // model id -> { pipes, structures, name, modelId, count }
+let result = null, tab = "inv", busy = false;
+
+// ------------------------------------------------------------------ reading the model
+// Civil 3D pipe-network properties arrive in a "Civil3D" set as "Group:Property" names. Match on the property name only.
+const RE = {
+  name: /^information:name$/i, kind: /general object type$/i,
+  sInv: /(^|:)start invert elevation$/i, eInv: /(^|:)end invert elevation$/i,
+  sStr: /(^|:)start structure$/i, eStr: /(^|:)end structure$/i,
+  slope: /(^|:)slope$/i, len2d: /(^|:)2d length$/i, len3d: /(^|:)3d length$/i,
+  sE: /pipe start easting$/i, sN: /pipe start northing$/i, eE: /pipe end easting$/i, eN: /pipe end northing$/i,
+  dia: /(^|:)inner diameter or width$/i, size: /(^|:)part size name$/i, material: /^part data:material$/i, network: /(^|:)network name$/i,
+  rim: /insertion rim elevation$/i, sump: /sump elevation$/i, stE: /structure easting$/i, stN: /structure northing$/i
+};
+function flat(o) {
+  const m = {};
+  for (const s of (o.properties || [])) {
+    const civ = /civil ?3d/i.test(s.name || "");
+    for (const p of (s.properties || [])) if (civ || !(p.name in m)) m[p.name] = p;
+  }
+  return m;
+}
+const find = (m, re) => { for (const k in m) if (re.test(k)) return m[k]; return null; };
+const text = (m, re) => { const p = find(m, re); return p && p.value != null ? String(p.value).trim() : ""; };
+const firstNum = (s) => { const x = /-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/.exec(String(s).replace(/,/g, "")); return x ? parseFloat(x[0]) : null; };
+// feet: LengthMeasure (type 0) values are millimetres, everything else is already in drawing units
+function feet(m, re) {
+  const p = find(m, re); if (!p || p.value == null || p.value === "") return null;
+  if (typeof p.value === "number") return p.type === 0 ? p.value / MM_PER_FT : p.value;
+  return firstNum(p.value);
+}
+function inches(m, re) {
+  const p = find(m, re); if (!p || p.value == null || p.value === "") return null;
+  if (typeof p.value === "number") return p.type === 0 ? p.value / 25.4 : p.value;
+  return firstNum(p.value);
+}
+
+function parseModel(objs, modelId, modelName) {
+  const pipes = [], structures = new Map(), seen = new Set();
+  for (const o of objs) {
+    const m = flat(o), prod = o.product || {};
+    const kind = text(m, RE.kind), name = text(m, RE.name) || prod.name || "";
+    const sInv = feet(m, RE.sInv), eInv = feet(m, RE.eInv);
+    if (sInv != null && eInv != null && !/structure/i.test(kind)) {
+      const sStr = text(m, RE.sStr), eStr = text(m, RE.eStr);
+      const key = [name, sStr, eStr, sInv, eInv].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const length = feet(m, RE.len2d);
+      // Civil 3D writes the slope as text in the drawing's format; trust it only when it is a percentage
+      const st = text(m, RE.slope);
+      let slope = /%/.test(st) && firstNum(st) != null ? Math.abs(firstNum(st)) / 100 : null;
+      if (slope == null && length) slope = Math.abs(sInv - eInv) / length;
+      const S = { str: sStr, inv: sInv, e: feet(m, RE.sE), n: feet(m, RE.sN) }, E = { str: eStr, inv: eInv, e: feet(m, RE.eE), n: feet(m, RE.eN) };
+      const up = eInv > sInv ? E : S, dn = eInv > sInv ? S : E;   // the high end is upstream
+      pipes.push({ id: o.id, modelId, model: modelName, name, up, dn, slope, length, length3d: feet(m, RE.len3d), dia: inches(m, RE.dia), size: text(m, RE.size), material: text(m, RE.material), network: text(m, RE.network) });
+    } else if (prod.objectType === "Structure" || /structure/i.test(kind) || find(m, RE.stE)) {
+      const size = text(m, RE.size);
+      if (!name || /null structure/i.test(name + " " + size) || structures.has(name)) continue;
+      structures.set(name, { id: o.id, modelId, model: modelName, name, rim: feet(m, RE.rim), sump: feet(m, RE.sump), e: feet(m, RE.stE), n: feet(m, RE.stN), size });
+    }
+  }
+  return { pipes, structures: [...structures.values()] };
+}
+
+// a pipe end with no structure name is given to the nearest structure (plan distance) within tol feet
+function attachLoose(pipes, structures, tol) {
+  let n = 0;
+  for (const p of pipes) for (const end of [p.up, p.dn]) {
+    end.loc = false;
+    if (end.str0 !== undefined) end.str = end.str0; else end.str0 = end.str;
+    if (end.str || !(tol > 0) || end.e == null || end.n == null) continue;
+    let best = null, bd = tol;
+    for (const s of structures) { if (s.e == null || s.n == null) continue; const d = Math.hypot(s.e - end.e, s.n - end.n); if (d <= bd) { bd = d; best = s; } }
+    if (best) { end.str = best.name; end.loc = true; n++; }
+  }
+  return n;
+}
+
+const natural = (s) => String(s || "").toUpperCase().split(/(\d+)/).filter(t => t !== "").map(t => /^\d+$/.test(t) ? [0, parseInt(t, 10), ""] : [1, 0, t]);
+function cmpNat(a, b) {
+  const x = natural(a), y = natural(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) { if (x[i][0] !== y[i][0]) return x[i][0] - y[i][0]; if (x[i][1] !== y[i][1]) return x[i][1] - y[i][1]; if (x[i][2] !== y[i][2]) return x[i][2] < y[i][2] ? -1 : 1; }
+  return x.length - y.length;
+}
+
+// one row per structure per connected pipe end; a structure with no pipes gets one empty row
+function connections(pipes, structures) {
+  const by = new Map(), info = new Map();
+  for (const s of structures) { by.set(s.name, []); info.set(s.name, s); }
+  const add = (k, c) => { if (!by.has(k)) by.set(k, []); by.get(k).push(c); };
+  for (const p of pipes) {
+    if (p.up.str) add(p.up.str, { dir: "OUT", pipe: p, inv: p.up.inv, other: p.dn.str, otherInv: p.dn.inv, loc: p.up.loc });
+    if (p.dn.str) add(p.dn.str, { dir: "IN", pipe: p, inv: p.dn.inv, other: p.up.str, otherInv: p.up.inv, loc: p.dn.loc });
+  }
+  const rows = [];
+  for (const name of [...by.keys()].sort(cmpNat)) {
+    const conns = by.get(name).sort((a, b) => (a.dir === b.dir ? b.inv - a.inv : (a.dir === "IN" ? -1 : 1)));
+    const s = info.get(name) || { name, model: conns.length ? conns[0].pipe.model : "", modelId: conns.length ? conns[0].pipe.modelId : null };
+    if (!conns.length) rows.push({ s, dir: "", pipe: null, first: true });
+    conns.forEach((c, i) => rows.push(Object.assign({ s, first: i === 0 }, c)));
+  }
+  return rows;
+}
+
+// ------------------------------------------------------------------ viewer plumbing
+async function init() {
+  API = await WorkspaceAPI.connect(window.parent, (event) => {
+    if (event === "viewer.onModelStateChanged") refreshModels().catch(e => log("refresh", e));
+  }, 180000);
+  if (!API.viewer) {
+    $("view-connecting").innerHTML = "<h2>Open this tool inside the 3D Viewer</h2><p class='muted'>Invert Elevations reads the pipe network models loaded in the 3D Viewer, so open it from the Plateau Tools icon in the viewer&#39;s left toolbar.</p>";
+    return;
+  }
+  $("view-connecting").hidden = true;
+  $("app").hidden = false;
+  await refreshModels();
+}
+
+const checkedIds = () => [...document.querySelectorAll("#models input:checked")].map(i => i.value);
+async function refreshModels() {
+  try { models = (await API.viewer.getModels("loaded")) || []; } catch (e) { log("getModels", e); models = []; }
+  const prev = new Set(checkedIds()), box = $("models");
+  box.innerHTML = "";
+  if (!models.length) box.textContent = "(no models loaded)";
+  for (const m of models) {
+    const lab = document.createElement("label"); lab.className = "inline";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = m.id;
+    cb.checked = knownIds.has(m.id) ? prev.has(m.id) : true;   // a model that finished loading after the last refresh defaults to checked
+    lab.appendChild(cb); lab.appendChild(document.createTextNode(m.name || m.id)); box.appendChild(lab);
+  }
+  knownIds = new Set(models.map(m => m.id));
+  if (!models.length) setStatus("No models loaded. Load the storm / sanitary model in the viewer, then Refresh models.", "warn");
+}
+
+// The viewer's object-level model id is sometimes ModelSpec.id and sometimes the file versionId: try both, then unfiltered.
+async function listModelObjects(m) {
+  const attempts = [
+    { via: "id", sel: { modelObjectIds: [{ modelId: m.id }] } },
+    { via: "id+recursive", sel: { modelObjectIds: [{ modelId: m.id, recursive: true }] } },
+    { via: "versionId", sel: { modelObjectIds: [{ modelId: m.versionId }] } },
+    { via: "versionId+recursive", sel: { modelObjectIds: [{ modelId: m.versionId, recursive: true }] } },
+    { via: "all loaded", sel: undefined }
+  ];
+  for (const a of attempts) {
+    if (a.sel && !a.sel.modelObjectIds[0].modelId) continue;
+    let res;
+    try { res = await API.viewer.getObjects(a.sel); } catch (e) { log("getObjects failed via " + a.via, e); continue; }
+    let groups = (res || []).filter(r => r && (r.objects || []).length);
+    if (!a.sel) groups = groups.filter(r => r.modelId === m.id || r.modelId === m.versionId || !r.modelId);
+    const ids = groups.flatMap(r => r.objects.map(o => o.id));
+    log("getObjects via " + a.via + ":", ids.length, "objects");
+    if (ids.length) return { modelId: groups[0].modelId || m.id, ids };
+  }
+  return { modelId: m.id, ids: [] };
+}
+
+async function readModel(m) {
+  if (cache.has(m.id)) return cache.get(m.id);
+  setStatus("Listing objects in " + m.name + "…");
+  const found = await listModelObjects(m);
+  if (!found.ids.length) throw new Error("The viewer returned no objects for " + m.name + ". Wait for it to finish loading, then try again.");
+  const objs = [];
+  for (let i = 0; i < found.ids.length; i += CHUNK) {
+    setStatus("Reading " + m.name + "… " + i + " / " + found.ids.length);
+    for (const op of ((await API.viewer.getObjectProperties(found.modelId, found.ids.slice(i, i + CHUNK))) || [])) objs.push(op);
+  }
+  const entry = Object.assign(parseModel(objs, found.modelId, (m.name || m.id).replace(/\.[^.]+$/, "")), { count: objs.length });
+  log(m.name + ": " + objs.length + " objects, " + entry.pipes.length + " pipes, " + entry.structures.length + " structures");
+  cache.set(m.id, entry);
+  return entry;
+}
+
+async function run(opt) {
+  if (busy) return;
+  const ids = checkedIds();
+  if (!ids.length) { setStatus("Tick at least one model.", "warn"); return; }
+  if (opt && opt.tol != null) $("tol").value = opt.tol;
+  busy = true; $("run").disabled = true;
+  try {
+    const parts = [];
+    for (const id of ids) parts.push(await readModel(models.find(m => m.id === id)));
+    build(parts);
+  } catch (e) {
+    log("run failed", e); setStatus("Failed: " + (e && e.message ? e.message : e), "err");
+  } finally { busy = false; $("run").disabled = false; }
+}
+
+function build(parts) {
+  const tol = parseFloat($("tol").value) || 0;
+  let rows = [], pipes = [], nStr = 0, nLoc = 0, nLoose = 0;
+  for (const part of parts) {
+    nLoc += attachLoose(part.pipes, part.structures, tol);
+    rows = rows.concat(connections(part.pipes, part.structures));
+    pipes = pipes.concat([...part.pipes].sort((a, b) => cmpNat(a.up.str, b.up.str) || cmpNat(a.name, b.name)));
+    nStr += part.structures.length;
+    for (const p of part.pipes) nLoose += (p.up.str ? 0 : 1) + (p.dn.str ? 0 : 1);
+  }
+  result = { rows, pipes, nStr, nLoc, nLoose, nInv: rows.filter(r => r.pipe).length, parts };
+  $("tiles").hidden = false; $("res-card").hidden = false;
+  $("t-str").textContent = nStr; $("t-pipes").textContent = pipes.length; $("t-inv").textContent = result.nInv;
+  renderTable();
+  for (const id of ["copy", "csv"]) $(id).disabled = false;
+  if (!pipes.length) { setStatus("No pipes with invert elevations in the ticked models. The tool needs a Civil 3D pipe network export (NWC / TrimBIM) that carries the pipe properties.", "warn"); return; }
+  setStatus(result.nInv + " inverts on " + nStr + " structures from " + pipes.length + " pipes." +
+    (nLoc ? " " + nLoc + " loose pipe end(s) matched to a structure by location (marked ≈)." : "") +
+    (nLoose ? " " + nLoose + " pipe end(s) have no structure; see the Pipes tab." : ""), nLoose ? "warn" : "ok");
+}
+
+// ------------------------------------------------------------------ tables and export
+const f2 = (v) => v == null || isNaN(v) ? "" : Number(v).toFixed(2);
+const pct = (v) => v == null || isNaN(v) ? "" : (v * 100).toFixed(2) + "%";
+const f0 = (v) => v == null || isNaN(v) ? "" : String(Math.round(v * 100) / 100);
+const COLS = {
+  inv: [["Structure"], ["Rim (ft)", 1], ["In / Out"], ["Invert (ft)", 1], ["Slope", 1], ["Pipe"], ["Dia (in)", 1], ["Length (ft)", 1], ["Connects to"], ["Other end inv (ft)", 1], ["Rim - inv (ft)", 1], ["Sump (ft)", 1], ["Northing", 1], ["Easting", 1], ["Model"]],
+  pipes: [["Pipe"], ["Upstream structure"], ["Inv out (ft)", 1], ["Downstream structure"], ["Inv in (ft)", 1], ["Slope", 1], ["Fall (ft)", 1], ["Length (ft)", 1], ["Dia (in)", 1], ["Size"], ["Material"], ["Model"]]
+};
+const mark = (name, loc) => (name || "") + (loc ? " ≈" : "");
+function invCells(r) {
+  const s = r.s, p = r.pipe;
+  if (!p) return [s.name, f2(s.rim), "", "", "", "(no connected pipes)", "", "", "", "", "", f2(s.sump), f2(s.n), f2(s.e), s.model || ""];
+  return [mark(s.name, r.loc), f2(s.rim), r.dir, f2(r.inv), pct(p.slope), p.name, f0(p.dia), f2(p.length), r.other || "(no structure in model)", f2(r.otherInv),
+    s.rim != null ? f2(s.rim - r.inv) : "", f2(s.sump), f2(s.n), f2(s.e), s.model || p.model];
+}
+const pipeCells = (p) => [p.name, mark(p.up.str, p.up.loc), f2(p.up.inv), mark(p.dn.str, p.dn.loc), f2(p.dn.inv), pct(p.slope), f2(p.up.inv - p.dn.inv), f2(p.length), f0(p.dia), p.size, p.material, p.model];
+
+function visible() {
+  const q = $("f-text").value.trim().toLowerCase();
+  if (tab === "inv") return result.rows.filter(r => !q || [r.s.name, r.pipe && r.pipe.name, r.other].some(x => String(x || "").toLowerCase().includes(q)));
+  return result.pipes.filter(p => !q || [p.name, p.up.str, p.dn.str, p.size].some(x => String(x || "").toLowerCase().includes(q)));
+}
+function renderTable() {
+  if (!result) return;
+  const cols = COLS[tab], list = visible();
+  $("tbl").querySelector("thead").innerHTML = "<tr>" + cols.map(c => "<th" + (c[1] ? ' class="num"' : "") + ">" + esc(c[0]) + "</th>").join("") + "</tr>";
+  const html = [];
+  list.forEach((r, idx) => {
+    const cells = tab === "inv" ? invCells(r) : pipeCells(r);
+    const tds = cells.map((v, i) => { let cls = cols[i][1] ? "num" : ""; if (tab === "inv" && i === 2 && v) cls = v; return "<td" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(v) + "</td>"; }).join("");
+    html.push('<tr class="sel' + (tab === "inv" && r.first ? " first" : "") + '" data-i="' + idx + '">' + tds + "</tr>");
+  });
+  $("tbl").querySelector("tbody").innerHTML = html.join("");
+  $("count").textContent = tab === "inv" ? list.length + " rows (one per structure per connected pipe)" : list.length + " pipes";
+}
+
+async function selectRow(tr) {
+  const r = visible()[+tr.dataset.i]; if (!r) return;
+  const groups = [];
+  const add = (modelId, id) => { if (modelId == null || id == null) return; const g = groups.find(x => x.modelId === modelId); if (g) g.objectRuntimeIds.push(id); else groups.push({ modelId, objectRuntimeIds: [id] }); };
+  if (tab === "inv") { add(r.s.modelId, r.s.id); if (r.pipe) add(r.pipe.modelId, r.pipe.id); } else add(r.modelId, r.id);
+  if (!groups.length) return;
+  for (const x of $("tbl").querySelectorAll("tr.active")) x.classList.remove("active");
+  tr.classList.add("active");
+  try {
+    await API.viewer.setSelection({ modelObjectIds: groups }, "set");
+    try { await API.viewer.setCamera({ modelObjectIds: groups }, { animationTime: 500 }); } catch (e) { log("setCamera", e); }
+  } catch (e) { log("select", e); }
+}
+
+function tableRows(which) {
+  if (!result) return [];
+  const head = COLS[which].map(c => c[0]);
+  const body = which === "inv" ? result.rows.map(invCells) : result.pipes.map(pipeCells);
+  return [head].concat(body);
+}
+const csvOf = (rows) => rows.map(r => r.map(v => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(",")).join("\r\n");
+function download(name, text, mime) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: mime || "text/plain" })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const stem = () => (result && result.pipes.length ? result.pipes[0].model : "model") + (tab === "inv" ? "_inverts_" : "_pipes_") + new Date().toISOString().slice(0, 10);
+async function copyExcel() {
+  if (!result) return;
+  const t = tableRows(tab).map(r => r.join("\t")).join("\n");
+  try { await navigator.clipboard.writeText(t); setStatus("Table copied; paste into Excel.", "ok"); }
+  catch (e) { download(stem() + ".txt", t); setStatus("Clipboard blocked; downloaded the table as a text file instead.", "warn"); }
+}
+
+// diagnostic / automation hook (harness and browser automation post from the top frame)
+window.addEventListener("message", async (ev) => {
+  const d = ev.data; if (!d || !d.plateauCmd) return;
+  const reply = (o) => { try { ev.source.postMessage(Object.assign({ plateauResult: d.plateauCmd, from: "inverts" }, o), "*"); } catch (e) { log("reply", e); } };
+  if (d.plateauCmd === "status") reply({ text: VERSION + " models=" + models.length + " result=" + (result ? "yes" : "no") });
+  else if (d.plateauCmd === "run") { await run({ tol: d.tol }); reply({ text: $("status").textContent }); }
+  else if (d.plateauCmd === "summary") reply({ text: result ? csvOf(tableRows(d.table === "pipes" ? "pipes" : "inv")) : "no result" });
+});
+
+$("run").addEventListener("click", () => run());
+$("refresh").addEventListener("click", () => { cache.clear(); refreshModels(); });
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { for (const x of document.querySelectorAll(".tabs button")) x.classList.toggle("active", x === b); tab = b.dataset.tab; renderTable(); });
+$("f-text").addEventListener("input", renderTable);
+$("tbl").addEventListener("click", (ev) => { const tr = ev.target.closest("tr.sel"); if (tr) selectRow(tr); });
+$("copy").addEventListener("click", copyExcel);
+$("csv").addEventListener("click", () => { if (result) download(stem() + ".csv", csvOf(tableRows(tab)), "text/csv"); });
+$("tol").addEventListener("change", () => { if (result && !busy) build(result.parts); });
+$("models").addEventListener("change", () => { result = null; $("tiles").hidden = true; $("res-card").hidden = true; for (const id of ["copy", "csv"]) $(id).disabled = true; });
+init().catch(err => { $("view-connecting").textContent = "Could not connect to Trimble Connect: " + err.message; });
+</script>
+</body>
+</html>
