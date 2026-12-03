@@ -80,7 +80,7 @@
 </style>
 </head>
 <body>
-<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.12.03b</span></header>
+<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.12.03c</span></header>
 <main>
   <div id="view-connecting" class="card">
     <h2>Connecting to the Trimble Connect 3D Viewer&hellip;</h2>
@@ -327,7 +327,7 @@ async function init() {
     else if (event === "viewer.onModelStateChanged" || event === "viewer.onModelReset") refreshModels().catch(() => {});
     else if (event === "viewer.onPicked") onPicked(args && args.data);
     else if (event === "viewer.onMarkupChanged") onMarkupChanged(args && args.data);
-    else if (event === "viewer.onToolChanged") { skDiag.tool = args && args.data; renderDiag(); }
+    else if (event === "viewer.onToolChanged") { skDiag.tool = args && args.data; if (skDiag.tool && typeof skDiag.tool.new === "string") toolNow = skDiag.tool.new; skDiag.toolEvents = (skDiag.toolEvents || 0) + 1; renderDiag(); }
   }, 180000);
   if (!API.viewer) {
     $("view-connecting").innerHTML = "<h2>Open this tool inside the 3D Viewer</h2><p class='muted'>PEI Paving reads the models loaded in the 3D Viewer, so it has to run as a 3D Viewer extension, not a project extension.</p>";
@@ -1167,7 +1167,18 @@ async function drawSeg(holder, a, b) {
   holder.segIds.push(ids);
 }
 async function removeIds(ids) { if (ids && ids.length && API.markup) try { await API.markup.removeMarkups(ids); } catch (e) { log("removeMarkups", e); } }
-async function resetTool() { try { await API.viewer.activateTool("reset"); } catch (e) { /* ignore */ } }
+// Tool switches go through one queue: never two activateTool calls back to back, and none when the viewer is already in
+// that tool. (Build 03b sent "reset" and "picking" together after a break line and Connect kept flipping between them.)
+let toolNow = "", toolChain = Promise.resolve();
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+function setTool(name, opts) {
+  const run = async () => {
+    if (name === "reset" ? (toolNow === "" || toolNow === "selection" || toolNow === "reset") : toolNow === name) return;
+    await API.viewer.activateTool(name, opts); toolNow = name === "reset" ? "selection" : name; await sleep(350);
+  };
+  const p = toolChain.then(run); toolChain = p.catch(() => {}); return p;
+}
+async function resetTool() { try { await setTool("reset"); } catch (e) { /* ignore */ } }
 
 async function addPoint(p) {
   const s = sketch; if (!s) return;
@@ -1194,7 +1205,7 @@ function renderLive() {
   sketch = { mode, pts: [], segIds: [], userIds: [], selKeys, hint: null };
   const tool = $("sk-tool").value; skDiag.toolErr = "";
   const text = mode === "break" ? "Click two points; the break line runs through them." : "Click the corners of the area, then press Finish in the PEI Paving panel.";
-  try { await API.viewer.activateTool(tool, { instruction: { title: "PEI Paving sketch", text, timeout: 8000 } }); }
+  try { await setTool(tool, { instruction: { title: "PEI Paving sketch", text, timeout: 8000 } }); }
   catch (e) { skDiag.toolErr = String((e && e.message) || e); }
   renderLive(); renderDiag();
   if (skDiag.toolErr) setSk("Could not switch the viewer to that tool (" + skDiag.toolErr + "). Choose another option under 'Pick points with', or draw with Connect's measure tool and press Add Connect measurements.", "warn");
@@ -1216,7 +1227,7 @@ async function finishSketch() {
   if (s.pts.length < (s.mode === "area" ? 3 : 2)) { setSk(s.mode === "area" ? "An area needs at least 3 points." : "A break line needs 2 points.", "warn"); return; }
   sketch = null;
   if (s.mode === "area") await drawSeg(s, s.pts[s.pts.length - 1], s.pts[0]);
-  await removeIds(s.userIds); await resetTool();
+  await removeIds(s.userIds); if (!(s.mode === "break" && agg)) await resetTool();   // a break line goes straight on to piece picking
   const n = sketches.filter(x => x.mode === s.mode).length + 1;
   const hint = s.mode === "area" && s.hint && SK_CATS.includes(s.hint.cat) ? s.hint : null;
   const rec = { id: Date.now(), name: (s.mode === "area" ? "Area " : "Break ") + n, mode: s.mode, pts: s.pts, cat: hint ? hint.cat : "", pay: hint ? hint.pay : 0, deduct: false, selKeys: s.selKeys, markupIds: s.segIds.flat() };
@@ -1248,15 +1259,31 @@ async function startPiece(prefix) {
   const pre = typeof prefix === "string" ? prefix : "";
   if (!agg) { setSk(pre + "Run the takeoff, then press Pick piece and click a side of the line to quantify it.", "warn"); return; }
   pieceMode = true; skDiag.toolErr = "";
-  try { await API.viewer.activateTool("picking", { instruction: { title: "PEI Paving piece", text: "Click a paving or curb piece: the part on that side of the break lines is highlighted and quantified.", timeout: 8000 } }); }
+  try { await setTool("picking"); }
   catch (e) { skDiag.toolErr = String((e && e.message) || e); }
   renderLive(); renderDiag();
   if (skDiag.toolErr) setSk(pre + "Could not switch the viewer to the picking tool (" + skDiag.toolErr + ").", "warn");
   else setSk(pre + "Now click a piece in the 3D view: the part on that side of the break lines is highlighted and quantified.", pre ? "ok" : "");
 }
 async function clearPiece() { const ids = pieceIds; pieceIds = []; piece = null; pieceMode = false; await removeIds(ids); await resetTool(); renderLive(); renderPiece(); setSk("Piece cleared."); }
+// A click can land on one of our own line markups (modelId "markup") instead of the model: find the piece under the point.
+function rsHas(rs, p) {
+  const c = rs.c, R = rs.rows, row = Math.floor((p.y - rs.o[1] - qShift.dy) / c), col = (p.x - rs.o[0] - qShift.dx) / c;
+  for (let i = 0; i < R.length; i += 2 + 2 * R[i + 1]) { if (R[i] !== row) continue; for (let k = 0; k < R[i + 1]; k++) if (col >= R[i + 2 + 2 * k] - 1 && col <= R[i + 2 + 2 * k] + R[i + 3 + 2 * k] + 1) return true; return false; }
+  return false;
+}
+function rowAt(p) {
+  let best = null, ba = Infinity;
+  for (const r of agg.rows) {
+    if (!PAVING_CATS.includes(r.cat)) continue; const b = r.o.box;
+    if (!b || p.x < b.min.x - 0.05 || p.x > b.max.x + 0.05 || p.y < b.min.y - 0.05 || p.y > b.max.y + 0.05 || p.z < b.min.z - 0.5 || p.z > b.max.z + 0.5) continue;
+    const q = qtyFor(r.guid, r.elemId); if (q && q.rs && !rsHas(q.rs, p)) continue;
+    const a = (b.max.x - b.min.x) * (b.max.y - b.min.y); if (a < ba) { ba = a; best = r; }
+  }
+  return best;
+}
 async function pickPiece(d) {
-  const p = await pickToMeters(d), r = rowIndex.get(d.modelId + "|" + d.objectRuntimeId);
+  const p = await pickToMeters(d), hit = rowIndex.get(d.modelId + "|" + d.objectRuntimeId), r = hit && PAVING_CATS.includes(hit.cat) ? hit : (rowAt(p) || hit);
   if (!r || !PAVING_CATS.includes(r.cat)) { setSk("That object is not a paving or curb piece in the takeoff. Click asphalt, sidewalk, slab or curb.", "warn"); return; }
   const q = qtyFor(r.guid, r.elemId), exact = !!(q && q.rs);
   if (!exact && !r.o.box) { setSk("This piece has no footprint to cut: load the geometry quantities file.", "warn"); return; }
