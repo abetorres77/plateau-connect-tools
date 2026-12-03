@@ -80,7 +80,7 @@
 </style>
 </head>
 <body>
-<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.12.03a</span></header>
+<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.12.03b</span></header>
 <main>
   <div id="view-connecting" class="card">
     <h2>Connecting to the Trimble Connect 3D Viewer&hellip;</h2>
@@ -133,7 +133,7 @@
 
     <div class="card" id="sketch-card">
       <h2>Sketch &amp; split <span class="pill" id="sk-state"></span></h2>
-      <p class="muted"><b>Sketch area</b>: click the corners of an area in the 3D view (clicks snap to the model), press Finish, and read its SF / SY / tons or CY. <b>Break line</b>: click two points to cut the selected curb or paving pieces (or every piece the line crosses) and read the quantities on each side. With a geometry quantities file loaded, a sketched area also lists the model quantities that fall inside it.</p>
+      <p class="muted"><b>Sketch area</b>: click the corners of an area in the 3D view (clicks snap to the model), press Finish, and read its SF / SY / tons or CY. <b>Break line</b>: click two points to cut the selected curb or paving pieces (or every piece the line crosses) and read the quantities on each side. After a break line (or with <b>Pick piece</b>), click a piece in the 3D view: the part on that side of the line is hatched in blue and quantified. With a geometry quantities file loaded, a sketched area also lists the model quantities that fall inside it.</p>
       <div class="row">
         <span><label for="sk-tool">Pick points with</label>
           <select id="sk-tool">
@@ -143,6 +143,7 @@
           </select></span>
         <button id="sk-area">Sketch area</button>
         <button id="sk-break" class="secondary">Break line</button>
+        <button id="sk-piece" class="secondary" title="Click a paving or curb piece in the 3D view: the part on that side of the break lines is highlighted and quantified">Pick piece</button>
       </div>
       <div class="row" id="sk-live" hidden>
         <span id="sk-live-info" style="font-weight:600"></span>
@@ -152,6 +153,7 @@
         <button id="sk-cancel" class="ghost">Cancel</button>
       </div>
       <div id="sk-status" class="muted"></div>
+      <div id="sk-piece-box"></div>
       <div id="sk-list"></div>
       <div id="sk-detail"></div>
       <div class="row" id="sk-actions" hidden>
@@ -1140,7 +1142,8 @@ async function pickToMeters(d) {
 }
 function onPicked(d) {
   skDiag.events++; skDiag.picks.push(d); if (skDiag.picks.length > 6) skDiag.picks.shift();
-  if (!d || !d.position || !sketch) { renderDiag(); return; }
+  if (!d || !d.position) { renderDiag(); return; }
+  if (!sketch) { if (pieceMode) pickChain = pickChain.then(() => pickPiece(d)).then(renderDiag).catch(e => log("piece", e)); else renderDiag(); return; }
   pickChain = pickChain.then(async () => {
     if (!sketch) return;
     const p = await pickToMeters(d);
@@ -1177,7 +1180,7 @@ async function addPoint(p) {
 }
 function renderLive() {
   const on = !!sketch; $("sk-live").hidden = !on; $("sk-area").disabled = on; $("sk-break").disabled = on;
-  $("sk-state").textContent = on ? (sketch.mode === "area" ? "sketching area" : "placing break line") : "";
+  $("sk-state").textContent = on ? (sketch.mode === "area" ? "sketching area" : "placing break line") : pieceMode ? "picking pieces" : "";
   if (!on) return;
   const n = sketch.pts.length; let t = n + " point" + (n === 1 ? "" : "s");
   if (sketch.mode === "area" && n >= 3) t += " - " + fmt(toArea(skOwn(sketch).area), 0) + " " + L().area;
@@ -1185,6 +1188,7 @@ function renderLive() {
   $("sk-live-info").textContent = t; $("sk-finish").hidden = sketch.mode === "break"; $("sk-undo").disabled = !n;
 }async function startSketch(mode) {
   if (sketch) await cancelSketch();
+  pieceMode = false;
   let selKeys = null;
   if (mode === "break") { const rows = selectionRows().filter(r => PAVING_CATS.includes(r.cat)); if (rows.length) selKeys = rows.map(rowKey); }
   sketch = { mode, pts: [], segIds: [], userIds: [], selKeys, hint: null };
@@ -1218,6 +1222,77 @@ async function finishSketch() {
   const rec = { id: Date.now(), name: (s.mode === "area" ? "Area " : "Break ") + n, mode: s.mode, pts: s.pts, cat: hint ? hint.cat : "", pay: hint ? hint.pay : 0, deduct: false, selKeys: s.selKeys, markupIds: s.segIds.flat() };
   sketches.push(rec); skSel = rec.id; saveSketches(); renderLive(); renderSketches();
   setSk(rec.name + " saved.", "ok");
+  if (rec.mode === "break") await startPiece(rec.name + " saved. ");
+}
+// --- pick a piece: click one side of the break lines, that part of the element is hatched and quantified ---
+const PC_COLOR = { r: 0, g: 160, b: 255, a: 255 };
+let pieceMode = false, pieceIds = [], piece = null;
+const andIv = (fs) => (y) => { let lo = -Infinity, hi = Infinity; for (const f of fs) { const v = f(y); if (!v.length) return []; lo = Math.max(lo, v[0][0]); hi = Math.min(hi, v[0][1]); } return hi > lo ? [[lo, hi]] : []; };
+// no geometry file: the element's bounding box stands in for its footprint (flagged as an estimate)
+function boxRs(b) { const w = b.max.x - b.min.x, h = b.max.y - b.min.y, c = Math.max(w, h, 0.01) / 400, nx = Math.max(1, Math.round(w / c)), ny = Math.max(1, Math.round(h / c)), rows = []; for (let i = 0; i < ny; i++) rows.push(i, 1, 0, nx); return { c, o: [b.min.x - qShift.dx, b.min.y - qShift.dy], rows }; }
+function hatchSegs(rs, ivAt) {
+  const c = rs.c, R = rs.rows, x0 = rs.o[0] + qShift.dx, y0 = rs.o[1] + qShift.dy, at = [];
+  for (let i = 0; i < R.length; i += 2 + 2 * R[i + 1]) if (ivAt(y0 + (R[i] + 0.5) * c).length) at.push(i);
+  const step = Math.max(1, Math.ceil(at.length / 36)), segs = [];
+  for (let j = step >> 1; j < at.length && segs.length < 400; j += step) {
+    const i = at[j], y = y0 + (R[i] + 0.5) * c, v = ivAt(y)[0], n = R[i + 1]; let cur = null;
+    for (let k = 0; k < n; k++) {
+      const a = Math.max(v[0], x0 + R[i + 2 + 2 * k] * c), b = Math.min(v[1], x0 + (R[i + 2 + 2 * k] + R[i + 3 + 2 * k]) * c); if (b - a <= 0) continue;
+      if (cur && a - cur[1] <= 2 * c) cur[1] = b; else { cur = [a, b, y]; segs.push(cur); }
+    }
+  }
+  return segs;
+}
+async function startPiece(prefix) {
+  if (sketch) await cancelSketch();
+  const pre = typeof prefix === "string" ? prefix : "";
+  if (!agg) { setSk(pre + "Run the takeoff, then press Pick piece and click a side of the line to quantify it.", "warn"); return; }
+  pieceMode = true; skDiag.toolErr = "";
+  try { await API.viewer.activateTool("picking", { instruction: { title: "PEI Paving piece", text: "Click a paving or curb piece: the part on that side of the break lines is highlighted and quantified.", timeout: 8000 } }); }
+  catch (e) { skDiag.toolErr = String((e && e.message) || e); }
+  renderLive(); renderDiag();
+  if (skDiag.toolErr) setSk(pre + "Could not switch the viewer to the picking tool (" + skDiag.toolErr + ").", "warn");
+  else setSk(pre + "Now click a piece in the 3D view: the part on that side of the break lines is highlighted and quantified.", pre ? "ok" : "");
+}
+async function clearPiece() { const ids = pieceIds; pieceIds = []; piece = null; pieceMode = false; await removeIds(ids); await resetTool(); renderLive(); renderPiece(); setSk("Piece cleared."); }
+async function pickPiece(d) {
+  const p = await pickToMeters(d), r = rowIndex.get(d.modelId + "|" + d.objectRuntimeId);
+  if (!r || !PAVING_CATS.includes(r.cat)) { setSk("That object is not a paving or curb piece in the takeoff. Click asphalt, sidewalk, slab or curb.", "warn"); return; }
+  const q = qtyFor(r.guid, r.elemId), exact = !!(q && q.rs);
+  if (!exact && !r.o.box) { setSk("This piece has no footprint to cut: load the geometry quantities file.", "warn"); return; }
+  const rs = exact ? q.rs : boxRs(r.o.box), key = rowKey(r), cuts = [], fs = [];
+  for (const s of sketches) {
+    if (s.mode !== "break" || (s.selKeys && s.selKeys.length && !s.selKeys.includes(key))) continue;
+    const A = s.pts[0], B = s.pts[1], left = (B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x) > 0, f = left ? sideIv(A, B) : sideIv(B, A), sh = rasterShare(rs, f);
+    if (sh < 0.0005 || sh > 0.9995) continue;   // this line does not cut the element
+    fs.push(f); cuts.push((left ? sideName(-(B.y - A.y), B.x - A.x) : sideName(B.y - A.y, -(B.x - A.x))) + " of " + s.name);
+  }
+  const iv = andIv(fs), share = fs.length ? rasterShare(rs, iv) : 1;
+  await removeIds(pieceIds); pieceIds = [];
+  const g = groupedList([scaled(r, share)])[0];
+  const text = (g ? g.cat + " - " + g.label + ": " + g.q + (g.s ? ", " + g.s : "") : r.cat + " - " + r.label) + " | " +
+    (fs.length ? fmt(share * 100, 1) + " % of the element, " + cuts.join(" and ") : "whole element (no break line crosses it)") + (exact ? "" : " | ESTIMATE from the bounding box");
+  piece = { g, share, cuts, exact, text, cat: r.cat, label: r.label };
+  const n = d.normal, b = r.o.box;
+  const zAt = (x, y) => { let z = n && Math.abs(n.z) > 0.3 ? p.z - (n.x * (x - p.x) + n.y * (y - p.y)) / n.z : p.z; if (b) z = Math.min(b.max.z, Math.max(b.min.z, z)); return z + 0.03; };
+  const segs = hatchSegs(rs, iv);
+  if (API.markup && segs.length) try {
+    pieceIds = ((await API.markup.addLineMarkups(segs.map(s => ({ start: mmPick({ x: s[0], y: s[2], z: zAt(s[0], s[2]) }), end: mmPick({ x: s[1], y: s[2], z: zAt(s[1], s[2]) }), color: PC_COLOR })))) || []).map(m => m && m.id).filter(id => id != null);
+  } catch (e) { log("piece hatch", e); }
+  renderPiece(); setSk("Piece picked. Click another piece, or press Clear piece.", "ok");
+}
+function renderPiece() {
+  const box = $("sk-piece-box"); box.innerHTML = ""; if (!piece) return;
+  const el = (tag, props) => Object.assign(document.createElement(tag), props || {}), w = el("div");
+  w.style.cssText = "border:1px solid #00a0ff;border-left:4px solid #00a0ff;border-radius:4px;padding:6px 8px;margin:6px 0";
+  w.appendChild(el("div", { textContent: "Picked piece: " + piece.cat + " - " + piece.label })).style.fontWeight = "600";
+  if (piece.g) w.appendChild(el("div", { textContent: piece.g.q + (piece.g.s ? "  |  " + piece.g.s : "") + (piece.g.pay ? "  (pay " + piece.g.pay + " in)" : "") })).style.fontSize = "14px";
+  w.appendChild(el("div", { className: "muted", textContent: piece.cuts.length ? fmt(piece.share * 100, 1) + " % of the element: " + piece.cuts.join(" and ") + "." : "Whole element: no break line crosses it." }));
+  if (!piece.exact) w.appendChild(el("div", { textContent: "Estimate: split by the element's bounding box. Load the geometry quantities file (.qty.json) for the true footprint." })).style.color = "var(--warn)";
+  const row = el("div", { className: "row" });
+  const cp = el("button", { className: "ghost", textContent: "Copy" }); cp.addEventListener("click", () => copyText(piece.text, "Piece copied."));
+  const cl = el("button", { className: "ghost", textContent: "Clear piece" }); cl.addEventListener("click", clearPiece);
+  row.appendChild(cp); row.appendChild(cl); w.appendChild(row); box.appendChild(w);
 }
 async function drawSketch(s) {
   const h = { segIds: [] }, n = s.pts.length;
@@ -1336,6 +1411,7 @@ function sketchRows(sep) {
 }
 $("sk-area").addEventListener("click", () => startSketch("area"));
 $("sk-break").addEventListener("click", () => startSketch("break"));
+$("sk-piece").addEventListener("click", () => startPiece());
 $("sk-undo").addEventListener("click", undoPoint);
 $("sk-meas").addEventListener("click", addMeasurements);
 $("sk-finish").addEventListener("click", finishSketch);
@@ -1358,6 +1434,8 @@ window.addEventListener("message", async (e) => {
     else if (d.plateauCmd === "sketch") { await startSketch(d.mode === "break" ? "break" : "area"); reply({ text: "sketching " + sketch.mode + (sketch.selKeys ? " on " + sketch.selKeys.length + " selected element(s)" : "") }); }
     else if (d.plateauCmd === "sketchFinish") { await pickChain; if (sketch) await finishSketch(); reply({ text: sketchRows("\t").join("\n") }); }
     else if (d.plateauCmd === "sketches") { await pickChain; renderDiag(); reply({ text: sketchRows("\t").join("\n") + "\n" + $("sk-diag").textContent.slice(0, 400) }); }
+    else if (d.plateauCmd === "piece") { await pickChain; await startPiece(); reply({ text: "piece mode " + pieceMode }); }
+    else if (d.plateauCmd === "pieceInfo") { await pickChain; reply({ text: (piece ? piece.text : "(no piece)") + " | hatch lines " + pieceIds.length }); }
     else if (d.plateauCmd === "loadQty") { setQty(typeof d.text === "string" ? JSON.parse(d.text) : d.qty, true); if (agg) { aggregate(); render(); } reply({ count: qty.count, model: qty.model }); }
   } catch (err) { reply({ error: String((err && err.message) || err) }); }
 });
