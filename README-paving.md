@@ -82,6 +82,13 @@ A card under "1. What to measure". It works before or after a takeoff run.
 - **Break line** - click two points. The line through them (extended both ways) cuts the elements that were selected in the
   viewer when you pressed the button, or every piece it crosses when nothing was selected. Each side is listed by compass
   direction with asphalt SF / tons, slab CY and curb LF / CY.
+- **Pick piece** (v2026.12.03b) - after a break line is placed the viewer stays in the picking tool: click a paving or curb
+  piece and the part of that element on the clicked side of the break lines is hatched in blue in the 3D view and shown in a
+  "Picked piece" box (SF / SY / tons, CY, curb LF, and its share of the element). Several break lines across one element
+  combine: the piece is the part on the clicked side of every line that cuts it. An element no line crosses is reported whole.
+  The **Pick piece** button re-enters the mode; **Clear piece** removes the hatch. Needs a takeoff run. Without a geometry
+  quantities file the split uses the element's bounding box and is flagged as an estimate.
+  Harness (`?auto=1`): West piece of floor 7 = 4,108 SF (30.5 %), East = 9,364 SF (69.5 %). Not yet run in real Connect.
 - **Model quantities inside an area / on each side of a line** need a geometry quantities file made by the current
   `tools\TrbDump.exe` (the status line says "split-ready"). The file now carries a plan coverage raster per element
   (`rs`, cells of 4 cm or extent / 1500); an element's share inside a region = covered cells inside / all covered cells, and
