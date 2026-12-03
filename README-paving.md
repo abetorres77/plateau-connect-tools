@@ -72,3 +72,31 @@ Run the harness yourself: `python -m http.server 8766` in this folder, open `htt
 ## Not yet verified in real Connect
 
 Whether `getHierarchyParents(ids, undefined, false)` really answers one entry per id in order (if not, the per-element fallback is slower: ~500 calls on this model) and whether `getObjectBoundingBoxes` boxes Revit solids (expected, as in Progress %). First real run: compare the asphalt SF with the harness numbers above; if curb LF are zero, click **Inspect selected object** on a curb piece and send the output.
+## Sketch & split (v2026.12.03a)
+
+A card under "1. What to measure". It works before or after a takeoff run.
+
+- **Sketch area** - click the corners of an area in the 3D view, press **Finish**. The panel reports plan SF / SY, the area on the
+  slope of the picked points, and the perimeter. Pick a category and pay thickness on the sketch row for tons (asphalt) or CY
+  (concrete); tick **Deduct** for islands and cutouts. The NET AREA row adds areas and subtracts deducts.
+- **Break line** - click two points. The line through them (extended both ways) cuts the elements that were selected in the
+  viewer when you pressed the button, or every piece it crosses when nothing was selected. Each side is listed by compass
+  direction with asphalt SF / tons, slab CY and curb LF / CY.
+- **Model quantities inside an area / on each side of a line** need a geometry quantities file made by the current
+  `tools\TrbDump.exe` (the status line says "split-ready"). The file now carries a plan coverage raster per element
+  (`rs`, cells of 4 cm or extent / 1500); an element's share inside a region = covered cells inside / all covered cells, and
+  that share scales its area, curb LF and volume. Files this size are remembered in IndexedDB instead of localStorage.
+- **Pick points with** - *Picking tool* (viewer.onPicked), *Point markup tool* or *Measure tool* (viewer.onMarkupChanged), plus
+  **Add Connect measurements** which reads the end points of measurements already drawn. Three routes because none of this
+  has been run in real Connect yet: the first one that delivers snapped points is the one to keep.
+- Sketches are saved per model set in the browser, drawn in the viewer as yellow line markups, and added to the summary CSV /
+  Copy for Excel under SKETCHED AREAS & BREAK LINES.
+- **Pick diagnostics** (bottom of the card) shows the raw pick events, the detected pick unit (the API does not document
+  whether pick positions are meters or millimeters; the panel compares the first pick with the picked object's bounding box)
+  and any shift between the geometry file and the viewer coordinates.
+
+Harness: `harness-paving.html?auto=1` now also sketches the west half of floor element 7 and breaks that floor north-south
+(expect West 4,108 SF + East 9,364 SF = the element's 13,471 SF); `&pickmm=1` sends the picks in millimeters.
+
+Not verified in real Connect: whether the picking tool fires viewer.onPicked with snapped points, the pick unit, whether
+line markups draw, and whether user-drawn markups raise viewer.onMarkupChanged.
