@@ -80,7 +80,7 @@
 </style>
 </head>
 <body>
-<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.11.18g</span></header>
+<header><span class="dot"></span><h1>PEI Paving</h1><nav class="switch" id="switch"><a href="./index.html" class="on">&#9776; Tools</a><a href="#" class="close" id="close-tool" title="Close this tool and show the tools menu">&#10005;</a></nav><span class="pill" style="margin-left:6px" id="ver">v2026.12.03a</span></header>
 <main>
   <div id="view-connecting" class="card">
     <h2>Connecting to the Trimble Connect 3D Viewer&hellip;</h2>
@@ -131,6 +131,40 @@
       <div id="status">Ready.</div>
     </div>
 
+    <div class="card" id="sketch-card">
+      <h2>Sketch &amp; split <span class="pill" id="sk-state"></span></h2>
+      <p class="muted"><b>Sketch area</b>: click the corners of an area in the 3D view (clicks snap to the model), press Finish, and read its SF / SY / tons or CY. <b>Break line</b>: click two points to cut the selected curb or paving pieces (or every piece the line crosses) and read the quantities on each side. With a geometry quantities file loaded, a sketched area also lists the model quantities that fall inside it.</p>
+      <div class="row">
+        <span><label for="sk-tool">Pick points with</label>
+          <select id="sk-tool">
+            <option value="picking" selected>Picking tool</option>
+            <option value="pointMarkup">Point markup tool</option>
+            <option value="measurement">Measure tool (each measurement adds its two ends)</option>
+          </select></span>
+        <button id="sk-area">Sketch area</button>
+        <button id="sk-break" class="secondary">Break line</button>
+      </div>
+      <div class="row" id="sk-live" hidden>
+        <span id="sk-live-info" style="font-weight:600"></span>
+        <button id="sk-undo" class="ghost">Undo point</button>
+        <button id="sk-meas" class="ghost" title="Use the end points of the measurements already drawn with Connect's measure tool, in the order they were drawn">Add Connect measurements</button>
+        <button id="sk-finish">Finish</button>
+        <button id="sk-cancel" class="ghost">Cancel</button>
+      </div>
+      <div id="sk-status" class="muted"></div>
+      <div id="sk-list"></div>
+      <div id="sk-detail"></div>
+      <div class="row" id="sk-actions" hidden>
+        <button id="sk-copy" class="ghost">Copy sketches for Excel</button>
+        <button id="sk-clear" class="ghost">Delete all sketches</button>
+      </div>
+      <details style="margin-top:6px">
+        <summary>Pick diagnostics</summary>
+        <p class="muted">What the viewer sent for the last clicks. If clicking in the 3D view adds no points, copy this and send it along.</p>
+        <pre id="sk-diag">No pick received yet.</pre>
+        <div class="row"><button id="sk-diag-copy" class="ghost">Copy diagnostics</button></div>
+      </details>
+    </div>
     <div class="card" id="mapping-card" hidden>
       <details>
         <summary>2. Property mapping (auto-detected &mdash; open only if a table looks wrong)</summary>
@@ -289,6 +323,9 @@ async function init() {
   API = await WorkspaceAPI.connect(window.parent, (event, args) => {
     if (event === "viewer.onSelectionChanged") updateSelInfo(args && args.data);
     else if (event === "viewer.onModelStateChanged" || event === "viewer.onModelReset") refreshModels().catch(() => {});
+    else if (event === "viewer.onPicked") onPicked(args && args.data);
+    else if (event === "viewer.onMarkupChanged") onMarkupChanged(args && args.data);
+    else if (event === "viewer.onToolChanged") { skDiag.tool = args && args.data; renderDiag(); }
   }, 180000);
   if (!API.viewer) {
     $("view-connecting").innerHTML = "<h2>Open this tool inside the 3D Viewer</h2><p class='muted'>PEI Paving reads the models loaded in the 3D Viewer, so it has to run as a 3D Viewer extension, not a project extension.</p>";
@@ -298,6 +335,7 @@ async function init() {
   $("app").hidden = false;
   loadRules(); buildRulesUI();
   await refreshModels();
+  loadSketches();
   try { updateSelInfo(await API.viewer.getSelection()); } catch (e) { /* ignore */ }
 }
 
@@ -548,7 +586,14 @@ function modelHash() { const ids = checkedModelIds().sort().join("|"); let h = 0
 const LS = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || "null"); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
 function saveMapping() { LS("ppav.map." + modelHash(), mapping); }
 function loadMapping() { mapping = LS("ppav.map." + modelHash()) || {}; overrides = LS("ppav.cat." + modelHash()) || {}; payThk = LS("ppav.thk." + modelHash()) || {}; curbW = LS("ppav.cw." + modelHash()) || {}; curbSec = LS("ppav.cs." + modelHash()) || {};
-  const q = LS("ppav.qty." + modelHash()); if (q && q.elements) setQty(q, false); else if (!qty) showQty(); }
+  const q = LS("ppav.qty." + modelHash()); if (q && q.elements) setQty(q, false); else if (!qty) showQty();
+  // files with coverage rasters are too big for localStorage: they are remembered in IndexedDB
+  if (!qty) idb.get("qty." + modelHash()).then(o => { if (o && o.elements && !qty) { setQty(o, false); if (agg) { aggregate(); render(); } } }).catch(() => {}); }
+const idb = {
+  open() { return new Promise((res, rej) => { const r = indexedDB.open("ppav", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async tx(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction("kv", mode); const rq = fn(t.objectStore("kv")); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); }); },
+  get(k) { return this.tx("readonly", s => s.get(k)); }, set(k, v) { return this.tx("readwrite", s => s.put(v, k)); }, del(k) { return this.tx("readwrite", s => s.delete(k)); }
+};
 
 // ---------- geometry quantities (TrbDump sidecar) ----------
 // {"format":"plateau-paving-qty/1","model":..,"units":"m","elements":[{guid,id,category,type,materials,plan,footprint,vol,len,width,bbox}]}
@@ -557,12 +602,12 @@ function setQty(obj, persist) {
   if (!obj || obj.format !== "plateau-paving-qty/1" || !Array.isArray(obj.elements)) throw new Error("Not a TrbDump quantities file (expected format plateau-paving-qty/1).");
   const byGuid = new Map(), byId = new Map();
   for (const e of obj.elements) { if (e.guid) byGuid.set(e.guid, e); if (e.id) byId.set(String(e.id), e); }
-  qty = { byGuid, byId, model: obj.model || "", count: obj.elements.length, generated: obj.generated || "" };
-  if (persist) LS("ppav.qty." + modelHash(), obj);
+  qty = { byGuid, byId, model: obj.model || "", count: obj.elements.length, generated: obj.generated || "", hasRs: obj.elements.some(e => e.rs) };
+  if (persist) { const k = "qty." + modelHash(); try { localStorage.removeItem("ppav." + k); } catch (e) { /* ignore */ } idb.set(k, obj).catch(() => LS("ppav." + k, obj)); }
   showQty();
 }
 function showQty() {
-  $("qty-info").textContent = qty ? "Geometry quantities loaded: " + qty.count + " elements from " + qty.model + (qty.generated ? " (" + qty.generated.slice(0, 10) + ")" : "") + " — exact areas and curb centerline lengths replace bounding-box estimates." : "No geometry file loaded: pieces without model quantities are estimated from bounding boxes.";
+  $("qty-info").textContent = qty ? "Geometry quantities loaded: " + qty.count + " elements from " + qty.model + (qty.generated ? " (" + qty.generated.slice(0, 10) + ")" : "") + " — exact areas and curb centerline lengths replace bounding-box estimates" + (qty.hasRs ? "; split-ready (Sketch & split can cut these elements)." : "; made by an older TrbDump, so Sketch & split cannot cut elements. Run TrbDump again to enable that.") : "No geometry file loaded: pieces without model quantities are estimated from bounding boxes.";
   $("btn-qty-clear").hidden = !qty;
 }
 function qtyFor(guid, elemId) { if (!qty) return null; return (guid && qty.byGuid.get(guid)) || (elemId && qty.byId.get(String(elemId))) || null; }
@@ -572,7 +617,7 @@ $("qty-file").addEventListener("change", async (ev) => {
   try { setQty(JSON.parse(await f.text()), true); setStatus("Loaded " + qty.count + " geometry quantities from " + f.name + ".", "ok"); if (agg) { aggregate(); render(); } }
   catch (e) { setStatus("Could not load " + f.name + ": " + (e.message || e), "err"); }
 });
-$("btn-qty-clear").addEventListener("click", () => { qty = null; try { localStorage.removeItem("ppav.qty." + modelHash()); } catch (e) { /* ignore */ } showQty(); if (agg) { aggregate(); render(); } });
+$("btn-qty-clear").addEventListener("click", () => { qty = null; try { localStorage.removeItem("ppav.qty." + modelHash()); } catch (e) { /* ignore */ } idb.del("qty." + modelHash()).catch(() => {}); showQty(); if (agg) { aggregate(); render(); } });
 function saveOverrides() { LS("ppav.cat." + modelHash(), overrides); LS("ppav.thk." + modelHash(), payThk); LS("ppav.cw." + modelHash(), curbW); LS("ppav.cs." + modelHash(), curbSec); }
 const DEFAULT_CURB_W_IN = 30;             // cg-6 curb & gutter; override per type in the Types tab
 // default curb section when neither the model nor a geometry file carries a volume: the modelled 30" cg-6 section measured
@@ -776,6 +821,7 @@ function aggregate() {
   groupInto(agg, rows);
   rowIndex = new Map();
   for (const r of rows) { rowIndex.set(r.o.modelId + "|" + r.o.id, r); for (const k of (r.o.kids || [])) rowIndex.set(r.o.modelId + "|" + k.id, r); }
+  calcShift();
 }
 
 // Group interpreted rows by category / type / pay thickness into target.groups, unclassified into target.other.
@@ -961,6 +1007,7 @@ function render() {
   $("mapping-card").hidden = false;
   $("results").hidden = false;
   renderSelection();
+  renderSketches();
 }
 
 async function selectRefs(refs) {
@@ -1006,6 +1053,7 @@ function summaryRows(sep) {
   }
   Lns.push(line(["UNCLASSIFIED ELEMENTS"])); Lns.push(line(["Type", "Revit category / class", "Count", U.area + " (model)"]));
   for (const o of [...agg.other.values()].sort((a, b) => b.count - a.count)) Lns.push(line([o.label, o.rcat, o.count, o.area ? toArea(o.area).toFixed(0) : ""]));
+  if (sketches.length) { Lns.push(""); Lns.push(...sketchRows(sep)); }
   return Lns;
 }
 function downloadSummary() { const name = fileBase() + "_Summary.csv"; saveBlob(new Blob([summaryRows(",").join("\r\n") + "\r\n"], { type: "text/csv" }), name); setStatus("Downloaded " + name, "ok"); }
@@ -1059,6 +1107,242 @@ function buildInventory() {
   return JSON.stringify({ build: $("ver").textContent, models: models.map(m => ({ id: m.id, name: m.name, type: m.type })), objects: objects.length, geomStats, signatures: sigs, keys, examples }, null, 1);
 }
 
+// ---------- sketch & split ----------
+// Points come from the viewer: "viewer.onPicked" (picking tool) or "viewer.onMarkupChanged" (point markup / measure tool).
+// A sketch is a plan polygon (area) or a two-point break line. Elements are cut with the coverage rasters ("rs") that
+// TrbDump writes into the geometry quantities file: share = covered cells inside / all covered cells of the element.
+const SK_CATS = [CAT.ASPHALT, CAT.SIDEWALK, CAT.SLAB, CAT.OTHERPAV];
+const SK_COLOR = { r: 242, g: 194, b: 68, a: 255 };
+let sketch = null, sketches = [], skSel = null, pickScale = null, pickChain = Promise.resolve(), qShift = { dx: 0, dy: 0, n: 0 };
+const skDiag = { picks: [], markups: [], units: "not tested yet", tool: null, toolErr: "", events: 0 };
+const setSk = (msg, cls = "") => { const s = $("sk-status"); s.textContent = msg; s.style.color = cls === "err" ? "var(--err)" : cls === "warn" ? "var(--warn)" : cls === "ok" ? "var(--ok)" : ""; };
+const rowKey = (r) => r.guid || r.elemId || (r.o.modelId + "|" + r.o.id);
+function loadSketches() { sketches = LS("ppav.sk." + modelHash()) || []; if (!sketches.some(s => s.id === skSel)) skSel = null; renderSketches(); }
+function saveSketches() { LS("ppav.sk." + modelHash(), sketches.map(s => ({ id: s.id, name: s.name, mode: s.mode, pts: s.pts, cat: s.cat, pay: s.pay, deduct: s.deduct, selKeys: s.selKeys || null }))); }
+function renderDiag() { $("sk-diag").textContent = JSON.stringify({ build: $("ver").textContent, pickUnits: skDiag.units, pickEvents: skDiag.events, tool: skDiag.tool, toolError: skDiag.toolErr, markupApi: !!(API && API.markup), fileToViewerShift: qShift, lastPicks: skDiag.picks, lastMarkups: skDiag.markups }, null, 1); }
+
+// The typings give no unit for the pick position: compare it with the picked object's bounding box (meters) once.
+async function pickToMeters(d) {
+  const p = d.position;
+  if (pickScale == null) {
+    try {
+      const bb = await API.viewer.getObjectBoundingBoxes(d.modelId, [d.objectRuntimeId]); const b = bb && bb[0] && bb[0].boundingBox;
+      if (b) {
+        const fits = (k) => ["x", "y", "z"].every(a => p[a] * k >= b.min[a] - 1 && p[a] * k <= b.max[a] + 1);
+        if (fits(1)) { pickScale = 1; skDiag.units = "meters (matches the picked object's bounding box)"; }
+        else if (fits(0.001)) { pickScale = 0.001; skDiag.units = "millimeters (matches the picked object's bounding box)"; }
+        else skDiag.units = "unknown: the pick is outside the picked object's bounding box; meters assumed";
+      } else skDiag.units = "unknown (no bounding box for the picked object); meters assumed";
+    } catch (e) { skDiag.units = "unknown (bounding box call failed); meters assumed"; }
+  }
+  const k = pickScale || 1;
+  return { x: p.x * k, y: p.y * k, z: p.z * k };
+}
+function onPicked(d) {
+  skDiag.events++; skDiag.picks.push(d); if (skDiag.picks.length > 6) skDiag.picks.shift();
+  if (!d || !d.position || !sketch) { renderDiag(); return; }
+  pickChain = pickChain.then(async () => {
+    if (!sketch) return;
+    const p = await pickToMeters(d);
+    if (sketch && !sketch.hint && agg) { const r = rowIndex.get(d.modelId + "|" + d.objectRuntimeId); if (r) sketch.hint = { cat: r.cat, pay: payFor(r) }; }
+    await addPoint(p); renderDiag();
+  }).catch(e => log("pick", e));
+}
+function onMarkupChanged(d) {
+  if (!d || !d.markup || (d.markupType !== "pointMarkup" && d.markupType !== "measurement")) return;
+  skDiag.markups.push(d); if (skDiag.markups.length > 6) skDiag.markups.shift(); renderDiag();
+  if (!sketch || d.action !== "added") return;
+  const pts = d.markupType === "measurement" ? [mmPt(d.markup.start), mmPt(d.markup.end)] : [mmPt(d.markup.start)];
+  if (d.markupType === "pointMarkup" && d.markup.id != null) sketch.userIds.push(d.markup.id);
+  pickChain = pickChain.then(async () => { for (const p of pts) if (p && sketch) await addPoint(p); }).catch(e => log("markup pick", e));
+}
+const mmPt = (k) => k && typeof k.positionX === "number" ? { x: k.positionX / 1000, y: k.positionY / 1000, z: k.positionZ / 1000 } : null;
+const mmPick = (p) => ({ positionX: p.x * 1000, positionY: p.y * 1000, positionZ: p.z * 1000 });
+async function drawSeg(holder, a, b) {
+  let ids = [];
+  if (API.markup) try { ids = ((await API.markup.addLineMarkups([{ start: mmPick(a), end: mmPick(b), color: SK_COLOR }])) || []).map(m => m && m.id).filter(id => id != null); } catch (e) { log("addLineMarkups", e); }
+  holder.segIds.push(ids);
+}
+async function removeIds(ids) { if (ids && ids.length && API.markup) try { await API.markup.removeMarkups(ids); } catch (e) { log("removeMarkups", e); } }
+async function resetTool() { try { await API.viewer.activateTool("reset"); } catch (e) { /* ignore */ } }
+
+async function addPoint(p) {
+  const s = sketch; if (!s) return;
+  const last = s.pts[s.pts.length - 1];
+  if (last && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) < 0.002) return;   // same click reported twice
+  s.pts.push(p);
+  if (last) await drawSeg(s, last, p);
+  if (s.mode === "break" && s.pts.length >= 2) { await finishSketch(); return; }
+  renderLive();
+}
+function renderLive() {
+  const on = !!sketch; $("sk-live").hidden = !on; $("sk-area").disabled = on; $("sk-break").disabled = on;
+  $("sk-state").textContent = on ? (sketch.mode === "area" ? "sketching area" : "placing break line") : "";
+  if (!on) return;
+  const n = sketch.pts.length; let t = n + " point" + (n === 1 ? "" : "s");
+  if (sketch.mode === "area" && n >= 3) t += " - " + fmt(toArea(skOwn(sketch).area), 0) + " " + L().area;
+  if (sketch.mode === "break") t += " of 2";
+  $("sk-live-info").textContent = t; $("sk-finish").hidden = sketch.mode === "break"; $("sk-undo").disabled = !n;
+}async function startSketch(mode) {
+  if (sketch) await cancelSketch();
+  let selKeys = null;
+  if (mode === "break") { const rows = selectionRows().filter(r => PAVING_CATS.includes(r.cat)); if (rows.length) selKeys = rows.map(rowKey); }
+  sketch = { mode, pts: [], segIds: [], userIds: [], selKeys, hint: null };
+  const tool = $("sk-tool").value; skDiag.toolErr = "";
+  const text = mode === "break" ? "Click two points; the break line runs through them." : "Click the corners of the area, then press Finish in the PEI Paving panel.";
+  try { await API.viewer.activateTool(tool, { instruction: { title: "PEI Paving sketch", text, timeout: 8000 } }); }
+  catch (e) { skDiag.toolErr = String((e && e.message) || e); }
+  renderLive(); renderDiag();
+  if (skDiag.toolErr) setSk("Could not switch the viewer to that tool (" + skDiag.toolErr + "). Choose another option under 'Pick points with', or draw with Connect's measure tool and press Add Connect measurements.", "warn");
+  else setSk((mode === "break" ? (selKeys ? "The break line will cut the " + selKeys.length + " selected element(s). " : "Nothing is selected, so the break line will cut every piece it crosses. ") : "") + text);
+}
+async function cancelSketch() { const s = sketch; if (!s) return; sketch = null; await removeIds(s.segIds.flat().concat(s.userIds)); await resetTool(); renderLive(); setSk("Sketch cancelled."); }
+async function undoPoint() { const s = sketch; if (!s || !s.pts.length) return; s.pts.pop(); await removeIds(s.segIds.pop()); renderLive(); }
+async function addMeasurements() {
+  if (!sketch) return;
+  try {
+    const ms = (await API.markup.getMeasurementMarkups()) || [];
+    if (!ms.length) { setSk("There are no measurements in the viewer. Draw them with Connect's measure tool first, corner to corner, then press this again.", "warn"); return; }
+    for (const m of ms) for (const k of [m.start, m.end]) { const p = mmPt(k); if (p && sketch) await addPoint(p); }
+  } catch (e) { setSk("Could not read the measurements: " + ((e && e.message) || e), "err"); }
+}
+async function finishSketch() {
+  const s = sketch; if (!s) return;
+  if (s.mode === "area" && s.pts.length > 3) { const a = s.pts[0], b = s.pts[s.pts.length - 1]; if (Math.hypot(a.x - b.x, a.y - b.y) < 0.002) { s.pts.pop(); s.segIds.pop(); } }
+  if (s.pts.length < (s.mode === "area" ? 3 : 2)) { setSk(s.mode === "area" ? "An area needs at least 3 points." : "A break line needs 2 points.", "warn"); return; }
+  sketch = null;
+  if (s.mode === "area") await drawSeg(s, s.pts[s.pts.length - 1], s.pts[0]);
+  await removeIds(s.userIds); await resetTool();
+  const n = sketches.filter(x => x.mode === s.mode).length + 1;
+  const hint = s.mode === "area" && s.hint && SK_CATS.includes(s.hint.cat) ? s.hint : null;
+  const rec = { id: Date.now(), name: (s.mode === "area" ? "Area " : "Break ") + n, mode: s.mode, pts: s.pts, cat: hint ? hint.cat : "", pay: hint ? hint.pay : 0, deduct: false, selKeys: s.selKeys, markupIds: s.segIds.flat() };
+  sketches.push(rec); skSel = rec.id; saveSketches(); renderLive(); renderSketches();
+  setSk(rec.name + " saved.", "ok");
+}
+async function drawSketch(s) {
+  const h = { segIds: [] }, n = s.pts.length;
+  for (let i = 0; i < (s.mode === "area" ? n : 1); i++) await drawSeg(h, s.pts[i], s.pts[(i + 1) % n]);
+  s.markupIds = (s.markupIds || []).concat(h.segIds.flat());
+}
+
+// --- geometry ---
+function skOwn(s) {
+  const o = s.pts[0], P = s.pts.map(p => ({ x: p.x - o.x, y: p.y - o.y, z: p.z - o.z })), n = P.length;   // relative: state-plane values are ~1e6
+  if (s.mode === "break") return { len: Math.hypot(P[1].x, P[1].y) };
+  let a = 0, nx = 0, ny = 0, nz = 0, per = 0;
+  for (let i = 0; i < n; i++) { const p = P[i], q = P[(i + 1) % n]; a += p.x * q.y - q.x * p.y; nx += (p.y - q.y) * (p.z + q.z); ny += (p.z - q.z) * (p.x + q.x); nz += (p.x - q.x) * (p.y + q.y); per += Math.hypot(q.x - p.x, q.y - p.y); }
+  return { area: Math.abs(a) / 2, slope: Math.hypot(nx, ny, nz) / 2, perim: per };
+}
+const skSecond = (s, area) => !s.cat || !(s.pay > 0) ? null : s.cat === CAT.ASPHALT ? { v: area * s.pay * 0.0254 * kgPerM3() / (isM() ? 1000 : 907.18474), u: massLabel() } : { v: toVol(area * s.pay * 0.0254), u: L().vol };
+// share of an element's covered cells that falls inside the x-intervals ivAt(y) gives for each raster row
+function rasterShare(rs, ivAt) {
+  const c = rs.c, R = rs.rows, x0 = rs.o[0] + qShift.dx, y0 = rs.o[1] + qShift.dy; let tot = 0, ins = 0;
+  for (let i = 0; i < R.length;) {
+    const n = R[i + 1], iv = ivAt(y0 + (R[i] + 0.5) * c);
+    for (let k = 0; k < n; k++) { const a = x0 + R[i + 2 + 2 * k] * c, b = a + R[i + 3 + 2 * k] * c; tot += b - a; for (const v of iv) { const lo = Math.max(v[0], a), hi = Math.min(v[1], b); if (hi > lo) ins += hi - lo; } }
+    i += 2 + 2 * n;
+  }
+  return tot > 0 ? ins / tot : 0;
+}
+const polyIv = (P) => (y) => { const xs = []; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a.y <= y && y < b.y) || (b.y <= y && y < a.y)) xs.push(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)); }
+  xs.sort((u, v) => u - v); const iv = []; for (let k = 0; k + 1 < xs.length; k += 2) iv.push([xs[k], xs[k + 1]]); return iv; };
+// left of the line A -> B (the line is infinite)
+const sideIv = (A, B) => { const dx = B.x - A.x, dy = B.y - A.y; return (y) => { if (Math.abs(dy) < 1e-9) return (dx > 0) === (y > A.y) ? [[-Infinity, Infinity]] : []; const x = A.x + (y - A.y) * dx / dy; return dy > 0 ? [[-Infinity, x]] : [[x, Infinity]]; }; };
+const sideName = (nx, ny) => ["East", "Northeast", "North", "Northwest", "West", "Southwest", "South", "Southeast"][((Math.round(Math.atan2(ny, nx) / (Math.PI / 4)) % 8) + 8) % 8];
+const scaled = (r, f) => Object.assign({}, r, { area: (r.area || 0) * f, len: (r.len || 0) * f, vol: (r.vol || 0) * f });// the geometry file and the viewer should share coordinates; if their bounding boxes disagree, shift the rasters to the viewer
+function calcShift() {
+  qShift = { dx: 0, dy: 0, n: 0 }; if (!qty || !agg) return;
+  const dxs = [], dys = [];
+  for (const r of agg.rows) { if (!r.o.box) continue; const q = qtyFor(r.guid, r.elemId); if (!q || !q.bbox) continue; dxs.push(r.o.box.min.x - q.bbox[0]); dys.push(r.o.box.min.y - q.bbox[1]); if (dxs.length >= 300) break; }
+  if (!dxs.length) return;
+  const med = (a) => a.sort((u, v) => u - v)[a.length >> 1], mx = med(dxs), my = med(dys);
+  qShift = Math.hypot(mx, my) > 0.05 ? { dx: mx, dy: my, n: dxs.length } : { dx: 0, dy: 0, n: dxs.length };
+}
+// model quantities inside an area sketch / on each side of a break line: [{ title, rows }] or null when they cannot be computed
+function skModel(s) {
+  if (!agg || !qty || !qty.hasRs) return null;
+  const rows = agg.rows.filter(r => PAVING_CATS.includes(r.cat));
+  const rsOf = (r) => { const q = qtyFor(r.guid, r.elemId); return q && q.rs ? q : null; };
+  if (s.mode === "area") {
+    const P = s.pts, minx = Math.min(...P.map(p => p.x)), maxx = Math.max(...P.map(p => p.x)), miny = Math.min(...P.map(p => p.y)), maxy = Math.max(...P.map(p => p.y)), iv = polyIv(P), inside = [];
+    for (const r of rows) {
+      const q = rsOf(r); if (!q) continue; const b = q.bbox;
+      if (b && (b[3] + qShift.dx < minx || b[0] + qShift.dx > maxx || b[4] + qShift.dy < miny || b[1] + qShift.dy > maxy)) continue;
+      const f = rasterShare(q.rs, iv); if (f > 0.0005) inside.push(scaled(r, f));
+    }
+    return [{ title: "Model quantities inside " + s.name, rows: inside }];
+  }
+  const A = s.pts[0], B = s.pts[1], iv = sideIv(A, B), keys = s.selKeys && s.selKeys.length ? new Set(s.selKeys) : null, left = [], right = [];
+  for (const r of rows) {
+    if (keys && !keys.has(rowKey(r))) continue;
+    const q = rsOf(r); if (!q) continue;
+    const f = rasterShare(q.rs, iv); if (!keys && (f < 0.0005 || f > 0.9995)) continue;
+    left.push(scaled(r, f)); right.push(scaled(r, 1 - f));
+  }
+  return [{ title: sideName(-(B.y - A.y), B.x - A.x) + " side of " + s.name, rows: left }, { title: sideName(B.y - A.y, -(B.x - A.x)) + " side of " + s.name, rows: right }];
+}
+function groupedList(rows) {
+  const t = { groups: new Map(), other: new Map(), ignored: new Map(), ignoredCount: 0, est: 0 }; groupInto(t, rows); const U = L();
+  return [...t.groups.values()].sort((a, b) => CAT_ORDER.indexOf(a.cat) - CAT_ORDER.indexOf(b.cat) || a.label.localeCompare(b.label) || (a.pay - b.pay)).map(g => ({
+    cat: g.cat, label: g.label, pay: g.cat === CAT.CURB ? "" : g.pay, count: g.count, refs: g.refs,
+    q: g.cat === CAT.CURB ? fmt(toLen(g.len), 1) + " " + U.len : fmt(toArea(g.area), 0) + " " + U.area + (isM() ? "" : " / " + fmt(toArea(g.area) / 9, 0) + " SY"),
+    s: g.cat === CAT.CURB ? (g.volModel ? fmt(toVol(g.volModel), 2) + " " + U.vol : "") : g.cat === CAT.ASPHALT ? fmt(massOf(g), 0) + " " + massLabel() : fmt(toVol(g.vol), 1) + " " + U.vol }));
+}
+
+// --- list, detail, export ---
+function renderSketches() {
+  const box = $("sk-list"), det = $("sk-detail"); box.innerHTML = ""; det.innerHTML = ""; $("sk-actions").hidden = !sketches.length;
+  if (!sketches.length) return;
+  const U = L(), upd = () => { saveSketches(); renderSketches(); };
+  const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+  const nameIn = (s) => { const i = el("input", { type: "text", value: s.name }); i.style.width = "90px"; i.addEventListener("change", () => { s.name = i.value.trim() || s.name; upd(); }); return i; };
+  const catSel = (s) => { const c = el("select"); c.appendChild(el("option", { value: "", textContent: "(area only)" })); for (const k of SK_CATS) c.appendChild(el("option", { value: k, textContent: k })); c.value = s.cat || ""; c.addEventListener("change", () => { s.cat = c.value; upd(); }); return c; };
+  const payIn = (s) => { const i = el("input", { type: "number", step: "0.25", min: "0", value: s.pay || "", title: "Pay thickness in inches: gives tons (asphalt) or " + U.vol + " (concrete)" }); i.addEventListener("change", () => { s.pay = +i.value > 0 ? +i.value : 0; upd(); }); return i; };
+  const dedIn = (s) => { const i = el("input", { type: "checkbox", checked: !!s.deduct, title: "Count this area as a deduction (island, cutout)" }); i.addEventListener("change", () => { s.deduct = i.checked; upd(); }); return i; };
+  const acts = (s) => { const w = el("span"); w.style.whiteSpace = "nowrap";
+    const b = (txt, title, fn) => { const x = el("button", { className: "ghost", textContent: txt, title }); x.style.padding = "1px 6px"; x.style.marginLeft = "3px"; x.addEventListener("click", fn); w.appendChild(x); };
+    b("Details", "Show the model quantities for this sketch below", () => { skSel = s.id; renderSketches(); });
+    b("Draw", "Draw this sketch in the 3D view again", () => drawSketch(s));
+    b("✕", "Delete this sketch", async () => { await removeIds(s.markupIds); sketches = sketches.filter(x => x !== s); if (skSel === s.id) skSel = null; upd(); });
+    return w; };
+  const own = new Map(sketches.map(s => [s, skOwn(s)])), sg = (s) => s.deduct ? -1 : 1, isA = (s) => s.mode === "area";
+  const second = (s) => { const m = isA(s) ? skSecond(s, own.get(s).area) : null; return m ? fmt(sg(s) * m.v, 1) + " " + m.u : ""; };
+  const net = sketches.filter(isA).reduce((t, s) => t + sg(s) * own.get(s).area, 0);
+  box.appendChild(table([
+    { h: "Name", f: nameIn }, { h: "Kind", f: s => isA(s) ? (s.deduct ? "Deduct" : "Area") : "Break" }, { h: "Category", f: s => isA(s) ? catSel(s) : "" }, { h: "Pay (in)", f: s => isA(s) ? payIn(s) : "", num: true }, { h: "Deduct", f: s => isA(s) ? dedIn(s) : "" },
+    { h: U.area, f: s => isA(s) ? fmt(sg(s) * toArea(own.get(s).area), 0) : "", num: true }, { h: "SY", f: s => isA(s) && !isM() ? fmt(sg(s) * toArea(own.get(s).area) / 9, 0) : "", num: true }, { h: "Tons / " + U.vol, f: second, num: true },
+    { h: "Perimeter / length " + U.len, f: s => fmt(toLen(isA(s) ? own.get(s).perim : own.get(s).len), 1), num: true }, { h: "", f: acts }],
+    sketches, { Name: "NET AREA", [U.area]: fmt(toArea(net), 0), SY: isM() ? "" : fmt(toArea(net) / 9, 0) }));
+  const s = sketches.find(x => x.id === skSel); if (!s) return;
+  const o = own.get(s), head = el("p", { className: "muted" });
+  head.textContent = isA(s) ? s.name + ": plan area " + fmt(toArea(o.area), 0) + " " + U.area + (isM() ? "" : " (" + fmt(toArea(o.area) / 9, 0) + " SY)") + ", on the slope of the picked points " + fmt(toArea(o.slope), 0) + " " + U.area + ", perimeter " + fmt(toLen(o.perim), 1) + " " + U.len + ", " + s.pts.length + " points."
+    : s.name + ": the line through the two picked points (" + fmt(toLen(o.len), 1) + " " + U.len + " apart), extended both ways, cutting " + (s.selKeys && s.selKeys.length ? "the " + s.selKeys.length + " element(s) that were selected." : "every piece it crosses.");
+  det.appendChild(head);
+  const parts = skModel(s);
+  if (!parts) { det.appendChild(el("p", { className: "muted", textContent: !agg ? "Run the takeoff and load a geometry quantities file to see the model quantities " + (isA(s) ? "inside this area." : "on each side of this line.") : "Load a geometry quantities file made by the current TrbDump.exe to see the model quantities " + (isA(s) ? "inside this area." : "on each side of this line.") })); return; }
+  const cols = [{ h: "Category", f: r => r.cat }, { h: "Type", f: r => r.label }, { h: "Pay (in)", f: r => r.pay, num: true }, { h: "Pieces", f: r => r.count, num: true }, { h: "Quantity", f: r => r.q, num: true }, { h: "Tons / " + U.vol, f: r => r.s, num: true }];
+  for (const part of parts) { const list = groupedList(part.rows); section(det, part.title, list.length ? table(cols, list) : el("p", { className: "muted", textContent: "No paving or curb pieces here." }), null); }
+}
+function sketchRows(sep) {
+  const U = L(), line = sep === "\t" ? (a) => a.join("\t") : csvLine, Lns = [];
+  Lns.push(line(["SKETCHED AREAS & BREAK LINES"])); Lns.push(line(["Name", "Kind", "Category", "Pay thk (in)", U.area, "SY", "Tons / " + U.vol, "Slope " + U.area, "Perimeter / length (" + U.len + ")"]));
+  for (const s of sketches) {
+    const o = skOwn(s), g = s.deduct ? -1 : 1;
+    if (s.mode === "area") { const m = skSecond(s, o.area); Lns.push(line([s.name, s.deduct ? "Deduct" : "Area", s.cat, s.pay || "", (g * toArea(o.area)).toFixed(0), isM() ? "" : (g * toArea(o.area) / 9).toFixed(0), m ? (g * m.v).toFixed(1) + " " + m.u : "", toArea(o.slope).toFixed(0), toLen(o.perim).toFixed(1)])); }
+    else Lns.push(line([s.name, "Break", "", "", "", "", "", "", toLen(o.len).toFixed(1)]));
+    for (const part of (skModel(s) || [])) { Lns.push(line(["", part.title])); for (const r of groupedList(part.rows)) Lns.push(line(["", r.cat, r.label, r.pay, r.count, r.q, r.s])); }
+  }
+  return Lns;
+}
+$("sk-area").addEventListener("click", () => startSketch("area"));
+$("sk-break").addEventListener("click", () => startSketch("break"));
+$("sk-undo").addEventListener("click", undoPoint);
+$("sk-meas").addEventListener("click", addMeasurements);
+$("sk-finish").addEventListener("click", finishSketch);
+$("sk-cancel").addEventListener("click", cancelSketch);
+$("sk-copy").addEventListener("click", () => copyText(sketchRows("\t").join("\r\n"), "Sketches copied - paste into Excel."));
+$("sk-clear").addEventListener("click", async () => { await removeIds(sketches.flatMap(s => s.markupIds || [])); sketches = []; skSel = null; saveSketches(); renderSketches(); setSk("All sketches deleted."); });
+$("sk-diag-copy").addEventListener("click", () => { renderDiag(); copyText($("sk-diag").textContent, "Pick diagnostics copied."); });
 // Diagnostic hook: the hosting Connect page (or the local harness when opened with ?harness=1) may ask this panel to run,
 // report status or hand back the summary / inventory. Nothing from the message is executed.
 const hostOk = (origin) => /^https:\/\/(web|app)\.connect\.trimble\.com$/.test(origin) || (HARNESS && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin));
@@ -1071,6 +1355,9 @@ window.addEventListener("message", async (e) => {
     else if (d.plateauCmd === "inventory") { const text = buildInventory(); const from = Number.isInteger(d.from) ? d.from : 0; reply({ length: text.length, from, text: text.slice(from, from + 60000) }); }
     else if (d.plateauCmd === "status") reply({ status: $("status").textContent, objects: objects.length, build: $("ver").textContent, models: models.map(m => m.name), text: "models=" + models.length });
     else if (d.plateauCmd === "summary") reply({ text: agg ? summaryRows("\t").join("\n") : "" });
+    else if (d.plateauCmd === "sketch") { await startSketch(d.mode === "break" ? "break" : "area"); reply({ text: "sketching " + sketch.mode + (sketch.selKeys ? " on " + sketch.selKeys.length + " selected element(s)" : "") }); }
+    else if (d.plateauCmd === "sketchFinish") { await pickChain; if (sketch) await finishSketch(); reply({ text: sketchRows("\t").join("\n") }); }
+    else if (d.plateauCmd === "sketches") { await pickChain; renderDiag(); reply({ text: sketchRows("\t").join("\n") + "\n" + $("sk-diag").textContent.slice(0, 400) }); }
     else if (d.plateauCmd === "loadQty") { setQty(typeof d.text === "string" ? JSON.parse(d.text) : d.qty, true); if (agg) { aggregate(); render(); } reply({ count: qty.count, model: qty.model }); }
   } catch (err) { reply({ error: String((err && err.message) || err) }); }
 });
@@ -1082,7 +1369,7 @@ async function run() {
   try {
     objects = await readObjects();
     await resolveGeometry();
-    loadMapping(); buildMappingUI(); aggregate(); render();
+    loadMapping(); loadSketches(); buildMappingUI(); aggregate(); render();
     try { lastSel = await API.viewer.getSelection(); renderSelection(); } catch (e) { /* ignore */ }
     const g = sorted();
     setStatus("Read " + objects.length + " object(s): " + agg.rows.length + " elements, " + g.length + " paving type(s), " + agg.other.size + " unclassified type(s); " + geomStats.boxes + " bounding boxes" + (geomStats.viaParents ? " (hierarchy via parents)" : geomStats.viaChildren ? " (hierarchy via " + geomStats.viaChildren + " children calls)" : "") + ".", "ok");
@@ -1096,7 +1383,7 @@ $("btn-inv").addEventListener("click", () => { const t = buildInventory(); if (!
 $("btn-csv-summary").addEventListener("click", downloadSummary);
 $("btn-csv-detail").addEventListener("click", downloadDetail);
 $("btn-copy").addEventListener("click", () => copyText(summaryRows("\t").join("\r\n"), "Summary copied — paste into Excel."));
-for (const id of ["units", "model-units", "lbsyin"]) $(id).addEventListener("change", () => { if (agg) { aggregate(); render(); } });
+for (const id of ["units", "model-units", "lbsyin"]) $(id).addEventListener("change", () => { if (agg) { aggregate(); render(); } else renderSketches(); });
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
   for (const t of ["summary", "types", "detail", "other"]) $("tab-" + t).hidden = (t !== b.dataset.tab);
