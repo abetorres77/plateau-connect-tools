@@ -44,7 +44,7 @@
   td.num, th.num { text-align: right; }
   tr.sel { cursor: pointer; } tr.sel:hover td { background: #fffbe6; } tr.active td { background: #fdf1bf; }
   tr.off td { color: var(--soft); }
-  body:not(.admin) #d-clear, body:not(.admin) .ckc { display: none; }
+  body:not(.admin) #d-clear, body:not(.admin) #d-restore, body:not(.admin) #r-card, body:not(.admin) .ckc { display: none; }
   .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0,0,0,.25); vertical-align: -2px; margin-right: 6px; }
   .big { font-size: 20px; font-weight: 700; line-height: 1.2; }
   [hidden] { display: none !important; }
@@ -76,13 +76,20 @@
         <div class="row">
           <button class="secondary small" id="d-xlsx" title="Excel workbook of what is installed">Export to Excel</button>
           <button class="ghost small" id="d-clear" title="Deletes the dates checked in the list. Nothing checked: the dates of the objects selected in the model. Nothing checked or selected: every saved date (asks first).">Delete saved dates</button>
+          <button class="ghost small" id="d-restore" title="Project admins only: lists the saved dates that were deleted, to put them back">Restore deleted</button>
+        </div>
+        <div id="r-card" hidden style="border:1px solid var(--line);border-radius:4px;padding:8px;margin-top:8px">
+          <div class="row" style="margin-top:0"><h2 style="flex:1;margin:0">Deleted dates <span class="muted" id="r-count"></span></h2>
+            <button class="small" id="r-go">Restore checked</button><button class="ghost small" id="r-cancel">Close</button></div>
+          <div class="table-scroll" style="max-height:30vh"><table id="r-tbl"><thead><tr><th><input type="checkbox" id="r-all" checked title="Check every deleted date"></th><th>Date</th><th>Status</th><th>Object</th><th>Model</th><th>Deleted</th></tr></thead><tbody></tbody></table></div>
         </div>
         <div class="muted" id="d-role"></div>
         <div class="status" id="d-msg"></div>
 
         <div class="row" style="margin-top:10px">
           <h2 style="flex:1;margin:0">Saved dates <span class="muted" id="d-count"></span></h2>
-          <input type="search" id="d-filter" placeholder="Find object, model, note…" style="min-width:120px">
+          <input type="search" id="d-filter" placeholder="Find object, model, note…" style="min-width:120px" title="Type part of a name, model, date or note; Enter selects what is listed in the model">
+          <button class="ghost small" id="d-find" title="Select and zoom to the objects listed below">Select in model</button>
         </div>
         <div class="table-scroll"><table id="d-tbl"><thead><tr><th class="ckc"><input type="checkbox" id="d-all" title="Check every date shown"></th><th></th><th>Date</th><th>Status</th><th>Object</th><th>Model</th><th>Note</th></tr></thead><tbody></tbody></table></div>
         <div class="muted">Check the dates you want to delete, then <b>Delete saved dates</b>. Click a row to select the object and zoom to it. Grey rows belong to a model that is not loaded.</div>
@@ -115,7 +122,7 @@
 <script type="module">
 import * as WorkspaceAPI from "./trimbleconnect.workspace.api.js";
 
-const VERSION = "v2026.12.04c";
+const VERSION = "v2026.12.04d";
 const DEFAULT_COLOR = { Installed: "#1e8a44", Planned: "#0063a3" };
 const isHex = (s) => /^#[0-9a-f]{6}$/i.test(s || "");
 const LIB_NAME = "PEI Install Tracking", DEF_ID = "installation", DEF_NAME = "PEI Installation";
@@ -552,7 +559,7 @@ async function saveSelection(clear) {
     for (let i = 0; i < good.length; i += 400) {
       const part = good.slice(i, i + 400);
       const body = { items: part.map(it => clear
-        ? { link: it.link, libId: s.libId, defId: DEF_ID, props: {}, deleted: true }
+        ? { link: it.link, libId: s.libId, defId: DEF_ID, props: propsOf(records.get(it.link)), deleted: true }
         : { link: it.link, libId: s.libId, defId: DEF_ID, props: Object.assign({ installDate: date, status, color, objectName: it.name.slice(0, 200), modelName: it.modelName, externalId: it.externalId }, note ? { note } : {}) }) };
       let r = await api(s.pset, "/psets/changeset", { method: "POST", body });
       if (clear && (!r.ok || (r.body && r.body.errorCount))) {
@@ -611,7 +618,7 @@ async function deleteAll(list) {
     const s = await ensureStore(), all = list || [...records.values()]; let failed = 0;
     for (let i = 0; i < all.length; i += 400) {
       const part = all.slice(i, i + 400);
-      let r = await api(s.pset, "/psets/changeset", { method: "POST", body: { items: part.map(x => ({ link: x.link, libId: s.libId, defId: DEF_ID, props: {}, deleted: true })) } });
+      let r = await api(s.pset, "/psets/changeset", { method: "POST", body: { items: part.map(x => ({ link: x.link, libId: s.libId, defId: DEF_ID, props: propsOf(x), deleted: true })) } });
       if (!r.ok || (r.body && r.body.errorCount)) {   // members without delete rights: blank the date instead
         r = await api(s.pset, "/psets/changeset", { method: "POST", body: { items: part.map(x => ({ link: x.link, libId: s.libId, defId: DEF_ID, props: { status: "Cleared", objectName: x.objectName, modelName: x.modelName, externalId: x.externalId } })) } });
       }
@@ -624,6 +631,86 @@ async function deleteAll(list) {
     msg("d-msg", "Deleted " + (all.length - failed) + " saved date" + (all.length - failed === 1 ? "" : "s") + "." + (failed ? " " + failed + " could not be deleted." : ""), failed ? "warn" : "ok");
   } catch (e) { log("deleteAll", e); msg("d-msg", "Not deleted: " + (e && e.message ? e.message : e), "err"); }
   finally { busy = false; $("d-save").disabled = false; $("d-clear").disabled = false; }
+}
+
+// ---- restore deleted dates (project admins only) ----
+// Deleted sets stay in the service as tombstones (listed with ?deleted=true); older tombstones carry no values, so those
+// are read back from the set's version history. "Cleared" sets (date blanked by an earlier build) are found the same way.
+function propsOf(r) {
+  if (!r || !isDate(r.installDate)) return {};
+  return Object.assign({ installDate: r.installDate, status: r.status || "Installed", color: recColor(r), objectName: String(r.objectName || "").slice(0, 200), modelName: r.modelName || "", externalId: r.externalId || "" }, r.note ? { note: r.note } : {});
+}
+let gone = [];                      // [{ link, props, deletedAt, on }]
+async function listPages(s, path) {
+  const got = []; let pages = 0; const keep = /[?&]deleted=true/.test(path);
+  while (path && pages++ < 400) {
+    if (keep && !/[?&]deleted=/.test(path) && !/^https?:/.test(path)) path += (path.includes("?") ? "&" : "?") + "deleted=true";
+    const r = await api(s.pset, path);
+    if (r.status === 404) return got;
+    if (!r.ok) throw new Error(errText(r));
+    for (const x of ((r.body && r.body.items) || [])) got.push(x);
+    const next = r.body && r.body.next;
+    path = next ? (/^https?:/.test(next) ? next : (next.startsWith("/") ? next : "/" + next)) : null;
+  }
+  return got;
+}
+async function findDeleted() {
+  if (!(await mayDelete())) return;
+  if (busy) return; busy = true; $("d-restore").disabled = true;
+  try {
+    msg("d-msg", "Looking for deleted dates…");
+    const s = await findStore(), lib = encodeURIComponent(s.libId);
+    const all = await listPages(s, "/libs/" + lib + "/defs/" + DEF_ID + "/psets?top=500&deleted=true");
+    const cand = all.filter(ps => ps && ps.link && !records.has(ps.link) && (ps.deleted || !isDate((ps.props || {}).installDate)));
+    const out = []; let noHistory = 0;
+    await pool(cand, 6, async (ps) => {
+      let props = ps.props || {};
+      if (!isDate(props.installDate)) {
+        props = null;
+        try {
+          const vs = await listPages(s, "/psets/" + encodeURIComponent(ps.link) + "/" + lib + "/" + DEF_ID + "/versions?deleted=true&top=100");
+          const ok = vs.filter(v => v && isDate((v.props || {}).installDate)).sort((a, b) => (b.v || 0) - (a.v || 0) || String(b.modifiedAt || "").localeCompare(String(a.modifiedAt || "")));
+          if (ok.length) props = ok[0].props;
+        } catch (e) { log("versions", ps.link, e); }
+      }
+      if (props) out.push({ link: ps.link, props, deletedAt: ps.modifiedAt || "", on: true }); else noHistory++;
+    });
+    gone = out.sort((a, b) => a.deletedAt < b.deletedAt ? 1 : (a.deletedAt > b.deletedAt ? -1 : 0));
+    renderGone();
+    $("r-card").hidden = !gone.length;
+    msg("d-msg", gone.length ? gone.length + " deleted date" + (gone.length === 1 ? "" : "s") + " found. Tick the ones to bring back, then Restore checked." + (noHistory ? " " + noHistory + " more had no saved values left and cannot be restored." : "")
+      : "No deleted dates to restore." + (noHistory ? " (" + noHistory + " deleted set" + (noHistory === 1 ? "" : "s") + " had no saved values left.)" : ""), gone.length ? "" : "warn");
+  } catch (e) { log("findDeleted", e); msg("d-msg", "Could not list the deleted dates: " + (e && e.message ? e.message : e), "err"); }
+  finally { busy = false; $("d-restore").disabled = false; }
+}
+function renderGone() {
+  $("r-tbl").querySelector("tbody").innerHTML = gone.map((g, i) => '<tr><td><input type="checkbox" class="rk" data-i="' + i + '"' + (g.on ? " checked" : "") + "></td><td>" + esc(g.props.installDate) + "</td><td>" + esc(g.props.status || "") + "</td><td>" + esc(g.props.objectName || "") + "</td><td>" + esc(g.props.modelName || "") + "</td><td>" + esc(String(g.deletedAt).slice(0, 10)) + "</td></tr>").join("");
+  const n = gone.filter(g => g.on).length;
+  $("r-count").textContent = "(" + gone.length + ")"; $("r-go").textContent = "Restore checked (" + n + ")"; $("r-go").disabled = !n;
+  $("r-all").checked = gone.length > 0 && n === gone.length;
+}
+async function restoreChecked() {
+  if (!(await mayDelete())) return;
+  const list = gone.filter(g => g.on); if (!list.length || busy) return;
+  busy = true; $("r-go").disabled = true;
+  try {
+    msg("d-msg", "Restoring…");
+    const s = await ensureStore(); let failed = 0, firstErr = "";
+    const KEYS = ["installDate", "status", "color", "note", "objectName", "modelName", "externalId"];
+    for (let i = 0; i < list.length; i += 400) {
+      const part = list.slice(i, i + 400);
+      const r = await api(s.pset, "/psets/changeset", { method: "POST", body: { items: part.map(g => { const props = {}; for (const k of KEYS) if (g.props[k] != null && g.props[k] !== "") props[k] = g.props[k]; return { link: g.link, libId: s.libId, defId: DEF_ID, props, deleted: false }; }) } });
+      if (!r.ok) throw new Error("Connect refused the restore (" + errText(r) + ")");
+      const bad = new Set(((r.body && r.body.errors) || []).map(e => { if (!firstErr) firstErr = e.message || e.code || ""; return e.item && e.item.link; }));
+      failed += bad.size;
+      gone = gone.filter(g => !part.includes(g) || bad.has(g.link));
+    }
+    renderGone(); $("r-card").hidden = !gone.length;
+    const done = list.length - failed;
+    await loadRecords(false);
+    msg("d-msg", "Restored " + done + " date" + (done === 1 ? "" : "s") + "." + (failed ? " " + failed + " failed" + (firstErr ? " (" + firstErr + ")" : "") + "." : ""), failed ? "warn" : "ok");
+  } catch (e) { log("restore", e); msg("d-msg", "Not restored: " + (e && e.message ? e.message : e), "err"); }
+  finally { busy = false; renderGone(); }
 }
 
 // ---- color by date ----
@@ -685,9 +772,24 @@ async function colorByDates() {
     msg("c-msg", "Colored " + shown + " object" + (shown === 1 ? "" : "s") + (missing ? "; " + missing + " saved date" + (missing === 1 ? " is" : "s are") + " on objects not in the loaded models" : "") + ".", "ok");
   } catch (e) { log("color", e); msg("c-msg", "Could not color the model: " + (e && e.message ? e.message : e), "err"); }
 }
+// select (and zoom to) saved objects in the model: the element and the geometry under it, like the painting does
+async function findInModel(recs) {
+  if (!recs.length) { msg("d-msg", "Nothing in the list matches.", "warn"); return; }
+  let hit = recs.filter(r => r.rt);
+  if (!hit.length) { await resolveRuntime(); hit = recs.filter(r => r.rt); renderDates(); }
+  if (!hit.length) { msg("d-msg", recs.length === 1 ? "That object is not in the models loaded in the viewer (load its model: " + (recs[0].modelName || "unknown") + ")." : "None of those objects are in the models loaded in the viewer.", "warn"); return; }
+  const pairs = [];
+  await pool(hit.slice(0, 2000), 6, async (r) => { pairs.push(r.rt); for (const k of await descendants(r.rt.modelId, r.rt.id)) pairs.push({ modelId: r.rt.modelId, id: k }); });
+  const groups = groupByModel(pairs);
+  try {
+    await API.viewer.setSelection({ modelObjectIds: groups }, "set");
+    try { await API.viewer.setCamera({ modelObjectIds: groups }, { animationTime: 500 }); } catch (e) { log("setCamera", e); }
+    msg("d-msg", "Selected " + hit.length + " object" + (hit.length === 1 ? "" : "s") + " in the model." + (hit.length < recs.length ? " " + (recs.length - hit.length) + " are not in the loaded models." : ""), "ok");
+  } catch (e) { log("find", e); msg("d-msg", "The viewer refused the selection: " + (e && e.message ? e.message : e), "err"); }
+}
 function visibleRecords() {
   const q = $("d-filter").value.trim().toLowerCase();
-  return [...records.values()].filter(r => !q || [r.installDate, r.status, r.objectName, r.modelName, r.note].some(s => String(s || "").toLowerCase().includes(q)))
+  return [...records.values()].filter(r => !q || [r.installDate, r.status, r.objectName, r.modelName, r.note, r.externalId].some(s => String(s || "").toLowerCase().includes(q)))
     .sort((a, b) => a.installDate < b.installDate ? 1 : (a.installDate > b.installDate ? -1 : (a.objectName < b.objectName ? -1 : 1)));
 }
 function renderDates() {
@@ -769,6 +871,11 @@ function exportXlsx() {
 // ---- wiring ----
 $("d-save").addEventListener("click", () => saveSelection(false));
 $("d-clear").addEventListener("click", deleteClick);
+$("d-restore").addEventListener("click", findDeleted);
+$("r-go").addEventListener("click", restoreChecked);
+$("r-cancel").addEventListener("click", () => { $("r-card").hidden = true; });
+$("r-all").addEventListener("change", (ev) => { for (const g of gone) g.on = ev.target.checked; renderGone(); });
+$("r-tbl").addEventListener("change", (ev) => { const i = ev.target.dataset && ev.target.dataset.i; if (i != null && gone[+i]) { gone[+i].on = ev.target.checked; renderGone(); } });
 $("d-reload").addEventListener("click", () => loadRecords(true).catch(e => msg("d-msg", "Could not read the saved dates: " + e.message, "err")));
 $("c-apply").addEventListener("click", colorByDates);
 $("c-reset").addEventListener("click", async () => { await resetColors(); dateColorsOn = false; msg("c-msg", "Colors reset."); });
@@ -783,10 +890,12 @@ $("d-all").addEventListener("change", (ev) => { for (const r of visibleRecords()
 $("d-tbl").addEventListener("click", (ev) => {
   if (ev.target.classList && ev.target.classList.contains("ck")) { if (ev.target.checked) checked.add(ev.target.dataset.link); else checked.delete(ev.target.dataset.link); $("d-all").checked = visibleRecords().every(r => checked.has(r.link)); updateDeleteLabel(); return; }
   const tr = ev.target.closest("tr.sel"); if (!tr) return;
-  const r = visibleRecords()[+tr.dataset.i]; if (!r || !r.rt) return;
+  const r = visibleRecords()[+tr.dataset.i]; if (!r) return;
   for (const x of $("d-tbl").querySelectorAll("tr.active")) x.classList.remove("active"); tr.classList.add("active");
-  selectObjects(groupByModel([r.rt]), true);
+  findInModel([r]);
 });
+$("d-find").addEventListener("click", () => findInModel(visibleRecords()));
+$("d-filter").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); findInModel(visibleRecords()); } });
 $("d-legend").addEventListener("click", (ev) => { const tr = ev.target.closest("tr.sel"); if (!tr) return; const b = legend[+tr.dataset.i]; if (b) selectObjects(groupByModel(b.recs.filter(r => r.rt).map(r => r.rt)), false); });
 
 // diagnostic / automation hook (harness and browser automation post from the top frame)
@@ -804,6 +913,9 @@ window.addEventListener("message", async (ev) => {
   else if (c === "colorDates") { if (d.mode) $("c-mode").value = d.mode; if (d.asof) $("c-asof").value = d.asof; await colorByDates(); reply({ text: $("c-msg").textContent + " | " + legend.map(b => b.label + "=" + b.recs.length + " " + b.color).join(", ") }); }
   else if (c === "records") reply({ text: datesCsv() });
   else if (c === "xlsx") { const w = buildXlsx(); let b = ""; for (const v of w.bytes) b += String.fromCharCode(v); reply({ text: "XLSX installed=" + w.installed + " planned=" + w.planned + " " + btoa(b) }); }
+  else if (c === "find") { $("d-filter").value = d.q || ""; renderDates(); await findInModel(visibleRecords()); reply({ text: $("d-msg").textContent }); }
+  else if (c === "findDeleted") { await findDeleted(); reply({ text: $("d-msg").textContent + " | " + gone.map(g => g.props.installDate + " " + g.props.objectName).join(", ") }); }
+  else if (c === "restore") { await restoreChecked(); reply({ text: $("d-msg").textContent }); }
   else if (c === "leave") { await window.plateauLeave(); reply({ text: "left" }); }
   else if (c === "reset") { await resetColors(); reply({ text: "reset" }); }
 });
