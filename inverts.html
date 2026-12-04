@@ -63,10 +63,10 @@
 
   <div id="app" hidden>
     <div class="card">
-      <label>Pipe network models (Civil 3D storm / sanitary) loaded in the viewer</label>
+      <label>Pipe network models (Civil 3D or Revit storm / sanitary) loaded in the viewer</label>
       <div class="models" id="models"></div>
       <div class="row">
-        <div><label title="A pipe end that is not attached to a structure in the model is given to the nearest structure within this distance. 0 turns this off.">Attach loose pipe ends within (ft)</label><input type="number" id="tol" value="10" min="0" step="1"></div>
+        <div><label title="A pipe end that is not attached to a structure in the model is given to the nearest structure within this distance. 0 turns this off. Revit models have no attachments at all: every pipe end is matched to the structure it reaches, and 0 keeps only the ends that are inside a structure.">Attach loose pipe ends within (ft)</label><input type="number" id="tol" value="10" min="0" step="1"></div>
         <button class="small ghost" id="refresh">Refresh models</button>
       </div>
       <div class="row">
@@ -91,14 +91,14 @@
       </div>
       <div class="muted" id="count"></div>
       <div class="table-scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
-      <p class="muted" style="margin:6px 0 0">IN = a pipe arriving at the structure (its low end). OUT = the pipe leaving it (its high end). <span style="color:var(--warn)">&asymp;</span> = pipe end not attached in the model, matched to the nearest structure by location.</p>
+      <p class="muted" style="margin:6px 0 0">IN = a pipe arriving at the structure (its low end). OUT = the pipe leaving it (its high end). <span style="color:var(--warn)">&asymp;</span> = pipe end not attached in the model, matched to the nearest structure by location. Revit models: structures and flow direction are worked out from the model geometry; rim and bottom are the top and bottom of the structure, and rows noted <i>check direction</i> could not be decided and may have IN and OUT swapped.</p>
     </div>
   </div>
 </main>
 <script type="module">
 import * as WorkspaceAPI from "./trimbleconnect.workspace.api.js";
 
-const VERSION = "v2026.12.01a";
+const VERSION = "v2026.12.04a";
 const log = (...a) => console.log("[PEIInverts]", ...a);
 const $ = (id) => document.getElementById(id);
 const setStatus = (msg, cls = "") => { const s = $("status"); s.textContent = msg; s.className = cls; };
@@ -196,6 +196,177 @@ function parseModel(objs, modelId, modelName) {
   return { pipes, structures: [...structures.values()] };
 }
 
+// ------------------------------------------------------------------ Revit models (NWC / TrimBIM export)
+// A Revit pipe carries its inverts and slope ("Element" set: Lower End Invert Elevation, Upper / Lower End Centerline
+// Elevation, Slope, Length) but NOT the structures it runs between, and structures are Generic Model families with no
+// coordinates. Both come from the viewer's bounding boxes: a pipe's ends are the ends of its box diagonal, a structure is
+// its box. Which end of a pipe is the low one is not in the box either, so it is solved for the whole network: every
+// structure should have exactly one pipe leaving it (the lowest), and no arriving pipe should be lower than that one.
+const M_PER_FT = 0.3048006096012192;
+const STRUCT_CATS = /^(generic models|mechanical equipment|plumbing fixtures|plumbing equipment|specialty equipment|structural foundations|site|pipe accessories)$/i;
+const OUTFALL = /(^|[^A-Z])(HW|FES|OCS|EW)([^A-Z]|$)|HEADWALL|OUTFALL|OUTLET/;
+const setProps = (o, re) => { const m = {}; for (const s of (o.properties || [])) if (re.test(s.name || "")) for (const p of (s.properties || [])) if (!(p.name in m)) m[p.name] = p; return m; };
+const isRevit = (objs) => objs.some(o => (o.properties || []).some(s => s.name === "Element" && (s.properties || []).some(p => p.name === "Category")));
+const okBox = (b) => b && b.min && b.max && ["x", "y", "z"].every(k => isFinite(b.min[k]) && isFinite(b.max[k]));
+
+function parseRevit(objs, modelId, modelName) {
+  const rp = [], rs = [], rf = [], used = new Map();
+  for (const o of objs) {
+    const E = setProps(o, /^element$/i);
+    const cat = text(E, /^category$/i);
+    if (!cat) continue;                                   // hierarchy nodes, solids, types: not model elements
+    if (/^(pipes|flex pipes)$/i.test(cat)) {
+      const lowInv = feet(E, /^lower end invert elevation$/i);
+      if (lowInv == null) continue;
+      const lowCL = feet(E, /^lower end centerline elevation$/i), upCL = feet(E, /^upper end centerline elevation$/i);
+      const len3d = feet(E, /^length$/i);
+      const st = text(E, /^slope$/i);
+      let slope = /%/.test(st) && firstNum(st) != null ? Math.abs(firstNum(st)) / 100 : null;
+      let drop = lowCL != null && upCL != null ? Math.max(upCL - lowCL, 0) : null;
+      if (drop == null && slope != null && len3d) drop = slope * len3d / Math.sqrt(1 + slope * slope);
+      if (drop == null) drop = 0;
+      const length = len3d ? Math.sqrt(Math.max(len3d * len3d - drop * drop, 0)) : null;
+      if (slope == null && length) slope = drop / length;
+      const seg = setProps(o, /^pipe ?segment$/i), size = text(E, /^size$/i).replace(/\s*\u00f8/g, ""), type = text(E, /^type$/i), sys = text(E, /^system name$/i);
+      rp.push({ id: o.id, modelId, model: modelName, name: [sys, [size, type].filter(Boolean).join(" ")].filter(Boolean).join(" - ") || "Pipe " + o.id,
+        lowInv, upInv: lowInv + drop, slope, length, length3d: len3d, dia: inches(E, /^diameter$/i), size, material: text(seg, /^name$/i) || type, network: sys });
+    } else if (/^pipe fittings$/i.test(cat)) {
+      rf.push({ id: o.id });
+    } else if (STRUCT_CATS.test(cat)) {
+      const fam = text(E, /^family$/i) || (o.product && o.product.name) || "Structure";
+      const mark = text(E, /^mark$/i);
+      rs.push({ id: o.id, modelId, model: modelName, fam, base: mark || fam, elemId: text(E, /^id$/i) || String(o.id) });
+      used.set(mark || fam, (used.get(mark || fam) || 0) + 1);
+    }
+  }
+  // one family per structure is Plateau's convention; families placed more than once get the Revit element id added
+  for (const s of rs) s.name = used.get(s.base) > 1 ? s.base + " [" + s.elemId + "]" : s.base;
+  return { revit: true, rp, rs, rf, pipes: [], structures: [] };
+}
+
+// boxes for pipes, structures and fittings; an element with no geometry of its own gets the union of its children's boxes
+async function readRevitBoxes(modelId, part, label) {
+  const all = [...part.rp, ...part.rs, ...part.rf], byId = new Map(all.map(x => [x.id, x]));
+  if (!API.viewer.getObjectBoundingBoxes) return;
+  const ids = all.map(x => x.id);
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    setStatus("Reading " + label + " geometry… " + i + " / " + ids.length);
+    try { for (const b of ((await API.viewer.getObjectBoundingBoxes(modelId, ids.slice(i, i + CHUNK))) || [])) if (b && okBox(b.boundingBox) && byId.has(b.id)) byId.get(b.id).box = b.boundingBox; }
+    catch (e) { log("getObjectBoundingBoxes", e); break; }
+  }
+  const missing = all.filter(x => !x.box);
+  if (missing.length && API.viewer.getHierarchyChildren) {
+    log(label + ": " + missing.length + " elements without a bounding box, reading their children");
+    let done = 0, failed = 0;
+    const one = async (x) => {
+      try {
+        const raw = await API.viewer.getHierarchyChildren(modelId, [x.id], undefined, true);
+        const kids = []; const walk = (v) => { if (v == null) return; if (Array.isArray(v)) { v.forEach(walk); return; } if (typeof v === "number") kids.push(v); else if (typeof v === "object") { if (typeof v.id === "number") kids.push(v.id); if (v.objects) walk(v.objects); if (v.children) walk(v.children); } };
+        walk(raw);
+        if (!kids.length) return;
+        let u = null;
+        for (const b of ((await API.viewer.getObjectBoundingBoxes(modelId, kids)) || [])) {
+          if (!b || !okBox(b.boundingBox)) continue; const v = b.boundingBox;
+          if (!u) u = { min: { x: v.min.x, y: v.min.y, z: v.min.z }, max: { x: v.max.x, y: v.max.y, z: v.max.z } };
+          else for (const k of ["x", "y", "z"]) { u.min[k] = Math.min(u.min[k], v.min[k]); u.max[k] = Math.max(u.max[k], v.max[k]); }
+        }
+        if (u) x.box = u;
+      } catch (e) { if (failed++ < 3) log("getHierarchyChildren", e); }
+      finally { if (++done % 20 === 0) setStatus("Reading " + label + " structure geometry… " + done + " / " + missing.length); }
+    };
+    for (let i = 0; i < missing.length; i += 8) await Promise.all(missing.slice(i, i + 8).map(one));
+  }
+  log(label + ": boxes for " + all.filter(x => x.box).length + " of " + all.length + " elements");
+}
+
+// fills part.pipes / part.structures from the raw Revit elements; called again when the tolerance changes
+function connectRevit(part, tol) {
+  const tolM = Math.max(tol || 0, 0) * M_PER_FT, cap = 10 * M_PER_FT;
+  const S = part.rs.filter(s => s.box), F = part.rf.filter(f => f.box);
+  const dbox = (b, x, y) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.y - y, 0, y - b.max.y));
+  const near = (L, x, y) => { let bd = Infinity, bi = -1; for (let i = 0; i < L.length; i++) { const d = dbox(L[i].box, x, y); if (d < bd) { bd = d; bi = i; } } return [bd, bi]; };
+  const OPP = [1, 0, 3, 2];
+  const ends = new Map();                                  // node key -> [{p, k}]
+  const P = part.rp;
+  for (const p of P) {
+    p.low = 0; p.margin = 0; p.ks = [0, 1]; p.att = [null, null, null, null]; p.e = null; p.bias = null;
+    if (!p.box) continue;
+    const b = p.box, cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2;
+    const ex = b.max.x - b.min.x, ey = b.max.y - b.min.y, h = Math.hypot(ex, ey) || 1;
+    // half the plan length along the box diagonal (the box may be the centre line's or the whole barrel's)
+    const half = p.length ? Math.min(p.length * M_PER_FT, h) / 2 : h / 2, ux = ex / h * half, uy = ey / h * half;
+    p.e = [[cx - ux, cy - uy], [cx + ux, cy + uy], [cx - ux, cy + uy], [cx + ux, cy - uy]];   // diagonal A = 0-1, diagonal B = 2-3
+    p.att = p.e.map(([x, y]) => {
+      const [ds, si] = near(S, x, y), [df, fi] = near(F, x, y);
+      return ds <= tolM ? { t: "S", i: si, d: ds } : df <= tolM ? { t: "F", i: fi, d: df } : { t: null, i: -1, d: Math.min(ds, df) };
+    });
+    const score = (a, c) => [(a.t ? 1 : 0) + (c.t ? 1 : 0), -((a.t ? 0 : Math.min(a.d, cap)) + (c.t ? 0 : Math.min(c.d, cap)))];
+    const sa = score(p.att[0], p.att[1]), sb = score(p.att[2], p.att[3]);
+    const d = (sa[0] > sb[0] || (sa[0] === sb[0] && sa[1] >= sb[1])) ? 0 : 2;
+    p.ks = [d, d + 1];
+    for (const k of p.ks) { const a = p.att[k]; if (a.t) { const key = a.t + a.i; if (!ends.has(key)) ends.set(key, []); ends.get(key).push({ p, k }); } }
+    // first guess: the end at the structure with the lower floor is the low end; a free end is the outlet
+    const a0 = p.att[d], a1 = p.att[d + 1];
+    const b0 = a0.t === "S" ? S[a0.i].box.min.z : null, b1 = a1.t === "S" ? S[a1.i].box.min.z : null;
+    p.low = ((b0 != null && b1 != null && b1 < b0) || (a0.t && !a1.t)) ? d + 1 : d;
+    p.bias = b0 == null || b1 == null || b0 === b1 ? null : (b0 < b1 ? d : d + 1);
+  }
+  const key = (p, k) => { const a = p.att[k]; return a && a.t ? a.t + a.i : null; };
+  const invAt = (p, k) => k === p.low ? p.lowInv : p.upInv;
+  const W0 = 1, W2 = 2, WE = 1, ECAP = 3, WF = 0.1, WB = 0.05;
+  const nodeCost = (n) => {
+    const L = ends.get(n); let out = Infinity, outs = 0;
+    for (const { p, k } of L) if (k !== p.low) { outs++; out = Math.min(out, p.upInv); }
+    if (!outs) return n[0] === "S" && OUTFALL.test(S[+n.slice(1)].name.toUpperCase()) ? 0 : (L.length === 1 ? W0 : 1.5 * W0);
+    let c = (outs - 1) * W2;
+    for (const { p, k } of L) if (k === p.low) c += Math.min(Math.max(0, out - p.lowInv), ECAP) * WE;
+    return c;
+  };
+  const pipeCost = (p) => {
+    let c = 0;
+    for (const k of p.ks) { const n = key(p, k); if (n) c += nodeCost(n); else if (k !== p.low) c += WF; }
+    if (p.bias != null && p.low !== p.bias) c += WB;
+    return c;
+  };
+  for (let it = 0; it < 20; it++) {
+    let flipped = 0;
+    for (const p of P) {
+      if (!p.e) continue;
+      const a = p.low, ca = pipeCost(p); p.low = OPP[a]; const cb = pipeCost(p);
+      p.margin = Math.abs(ca - cb);
+      if (cb < ca - 1e-9) flipped++; else p.low = a;
+    }
+    if (!flipped) break;
+  }
+  // through fittings (bends, wyes) to the structure at the far end of the run
+  const far = (p, k) => {
+    const seen = new Set([p]);
+    for (let hop = 0; hop < 25; hop++) {
+      const a = p.att[k]; if (!a || !a.t) return null;
+      if (a.t === "S") return S[a.i].name;
+      const L = ends.get("F" + a.i); if (!L || L.length !== 2) return null;
+      const o = L[0].p === p ? L[1] : L[0]; if (seen.has(o.p)) return null;
+      seen.add(o.p); p = o.p; k = OPP[o.k];
+    }
+    return null;
+  };
+  const end = (p, k, inv) => {
+    const a = p.e ? p.att[k] : null, xy = p.e ? p.e[k] : null, o = { str: "", str0: "", inv, e: xy ? xy[0] / M_PER_FT : null, n: xy ? xy[1] / M_PER_FT : null, loc: false, sid: null };
+    if (a && a.t === "S") { o.str = o.str0 = S[a.i].name; o.sid = S[a.i].id; }
+    else if (a && a.t === "F") { const f = far(p, k); o.via = f ? f + " (via fitting)" : "(pipe fitting)"; o.joint = true; }
+    return o;
+  };
+  part.pipes = P.map(p => {
+    const hi = OPP[p.low], up = end(p, hi, p.upInv), dn = end(p, p.low, p.lowInv);
+    return { id: p.id, modelId: p.modelId, model: p.model, name: p.name, up, dn, slope: p.slope, length: p.length, length3d: p.length3d, dia: p.dia, size: p.size, material: p.material, network: p.network,
+      unsure: !!(up.str || dn.str) && p.margin <= 0.1001 && p.upInv - p.lowInv > 0.005, nobox: !p.e };
+  });
+  part.structures = part.rs.map(s => ({ id: s.id, modelId: s.modelId, model: s.model, name: s.name, size: s.fam,
+    rim: s.box ? s.box.max.z / M_PER_FT : null, sump: s.box ? s.box.min.z / M_PER_FT : null,
+    e: s.box ? (s.box.min.x + s.box.max.x) / 2 / M_PER_FT : null, n: s.box ? (s.box.min.y + s.box.max.y) / 2 / M_PER_FT : null }));
+  return part.pipes.filter(p => p.unsure).length;
+}
+
 // a pipe end with no structure name is given to the nearest structure (plan distance) within tol feet
 function attachLoose(pipes, structures, tol) {
   let n = 0;
@@ -223,8 +394,8 @@ function connections(pipes, structures) {
   for (const s of structures) { by.set(s.name, []); info.set(s.name, s); }
   const add = (k, c) => { if (!by.has(k)) by.set(k, []); by.get(k).push(c); };
   for (const p of pipes) {
-    if (p.up.str) add(p.up.str, { dir: "OUT", pipe: p, inv: p.up.inv, other: p.dn.str, otherInv: p.dn.inv, loc: p.up.loc });
-    if (p.dn.str) add(p.dn.str, { dir: "IN", pipe: p, inv: p.dn.inv, other: p.up.str, otherInv: p.up.inv, loc: p.dn.loc });
+    if (p.up.str) add(p.up.str, { dir: "OUT", pipe: p, inv: p.up.inv, other: p.dn.str || p.dn.via || "", otherInv: p.dn.inv, loc: p.up.loc });
+    if (p.dn.str) add(p.dn.str, { dir: "IN", pipe: p, inv: p.dn.inv, other: p.up.str || p.up.via || "", otherInv: p.up.inv, loc: p.dn.loc });
   }
   const rows = [];
   for (const name of [...by.keys()].sort(cmpNat)) {
@@ -298,8 +469,12 @@ async function readModel(m) {
     setStatus("Reading " + m.name + "… " + i + " / " + found.ids.length);
     for (const op of ((await API.viewer.getObjectProperties(found.modelId, found.ids.slice(i, i + CHUNK))) || [])) objs.push(op);
   }
-  const entry = Object.assign(parseModel(objs, found.modelId, (m.name || m.id).replace(/\.[^.]+$/, "")), { count: objs.length });
-  log(m.name + ": " + objs.length + " objects, " + entry.pipes.length + " pipes, " + entry.structures.length + " structures");
+  const mname = (m.name || m.id).replace(/\.[^.]+$/, "");
+  let entry;
+  if (isRevit(objs)) { entry = parseRevit(objs, found.modelId, mname); await readRevitBoxes(found.modelId, entry, m.name); }
+  else entry = parseModel(objs, found.modelId, mname);
+  entry.count = objs.length;
+  log(m.name + ": " + objs.length + " objects, " + (entry.revit ? "Revit, " + entry.rp.length + " pipes, " + entry.rs.length + " structures, " + entry.rf.length + " fittings" : entry.pipes.length + " pipes, " + entry.structures.length + " structures"));
   cache.set(m.id, entry);
   return entry;
 }
@@ -321,23 +496,26 @@ async function run(opt) {
 
 function build(parts) {
   const tol = parseFloat($("tol").value) || 0;
-  let rows = [], pipes = [], nStr = 0, nLoc = 0, nLoose = 0;
+  let rows = [], pipes = [], nStr = 0, nLoc = 0, nLoose = 0, nUnsure = 0, nNoBox = 0;
   for (const part of parts) {
-    nLoc += attachLoose(part.pipes, part.structures, tol);
+    if (part.revit) { nUnsure += connectRevit(part, tol); nNoBox += part.pipes.filter(p => p.nobox).length; }
+    else nLoc += attachLoose(part.pipes, part.structures, tol);
     rows = rows.concat(connections(part.pipes, part.structures));
     pipes = pipes.concat([...part.pipes].sort((a, b) => cmpNat(a.up.str, b.up.str) || cmpNat(a.name, b.name)));
     nStr += part.structures.length;
-    for (const p of part.pipes) nLoose += (p.up.str ? 0 : 1) + (p.dn.str ? 0 : 1);
+    for (const p of part.pipes) nLoose += (p.up.str || p.up.joint ? 0 : 1) + (p.dn.str || p.dn.joint ? 0 : 1);
   }
   result = { rows, pipes, nStr, nLoc, nLoose, nInv: rows.filter(r => r.pipe).length, parts };
   $("tiles").hidden = false; $("res-card").hidden = false;
   $("t-str").textContent = nStr; $("t-pipes").textContent = pipes.length; $("t-inv").textContent = result.nInv;
   renderTable();
   for (const id of ["copy", "csv"]) $(id).disabled = false;
-  if (!pipes.length) { setStatus("No pipes with invert elevations in the ticked models. The tool needs a Civil 3D pipe network export (NWC / TrimBIM) that carries the pipe properties.", "warn"); return; }
+  if (!pipes.length) { setStatus("No pipes with invert elevations in the ticked models. The tool needs a Civil 3D pipe network or Revit piping export (NWC / TrimBIM) that carries the pipe properties.", "warn"); return; }
   setStatus(result.nInv + " inverts on " + nStr + " structures from " + pipes.length + " pipes." +
     (nLoc ? " " + nLoc + " loose pipe end(s) matched to a structure by location (marked ≈)." : "") +
-    (nLoose ? " " + nLoose + " pipe end(s) have no structure; see the Pipes tab." : ""), nLoose ? "warn" : "ok");
+    (nUnsure ? " " + nUnsure + " pipe(s) noted check direction: IN / OUT could not be decided from the model." : "") +
+    (nNoBox ? " " + nNoBox + " pipe(s) had no geometry from the viewer and are not attached." : "") +
+    (nLoose ? " " + nLoose + " pipe end(s) have no structure; see the Pipes tab." : ""), nLoose || nUnsure || nNoBox ? "warn" : "ok");
 }
 
 // ------------------------------------------------------------------ tables and export
@@ -345,22 +523,23 @@ const f2 = (v) => v == null || isNaN(v) ? "" : Number(v).toFixed(2);
 const pct = (v) => v == null || isNaN(v) ? "" : (v * 100).toFixed(2) + "%";
 const f0 = (v) => v == null || isNaN(v) ? "" : String(Math.round(v * 100) / 100);
 const COLS = {
-  inv: [["Structure"], ["Rim (ft)", 1], ["In / Out"], ["Invert (ft)", 1], ["Slope", 1], ["Pipe"], ["Dia (in)", 1], ["Length (ft)", 1], ["Connects to"], ["Other end inv (ft)", 1], ["Rim - inv (ft)", 1], ["Sump (ft)", 1], ["Northing", 1], ["Easting", 1], ["Model"]],
-  pipes: [["Pipe"], ["Upstream structure"], ["Inv out (ft)", 1], ["Downstream structure"], ["Inv in (ft)", 1], ["Slope", 1], ["Fall (ft)", 1], ["Length (ft)", 1], ["Dia (in)", 1], ["Size"], ["Material"], ["Model"]]
+  inv: [["Structure"], ["Rim (ft)", 1], ["In / Out"], ["Invert (ft)", 1], ["Slope", 1], ["Pipe"], ["Dia (in)", 1], ["Length (ft)", 1], ["Connects to"], ["Other end inv (ft)", 1], ["Rim - inv (ft)", 1], ["Sump / bottom (ft)", 1], ["Northing", 1], ["Easting", 1], ["Model"], ["Note"]],
+  pipes: [["Pipe"], ["Upstream structure"], ["Inv out (ft)", 1], ["Downstream structure"], ["Inv in (ft)", 1], ["Slope", 1], ["Fall (ft)", 1], ["Length (ft)", 1], ["Dia (in)", 1], ["Size"], ["Material"], ["Model"], ["Note"]]
 };
 const mark = (name, loc) => (name || "") + (loc ? " ≈" : "");
 function invCells(r) {
   const s = r.s, p = r.pipe;
-  if (!p) return [s.name, f2(s.rim), "", "", "", "(no connected pipes)", "", "", "", "", "", f2(s.sump), f2(s.n), f2(s.e), s.model || ""];
+  if (!p) return [s.name, f2(s.rim), "", "", "", "(no connected pipes)", "", "", "", "", "", f2(s.sump), f2(s.n), f2(s.e), s.model || "", ""];
   return [mark(s.name, r.loc), f2(s.rim), r.dir, f2(r.inv), pct(p.slope), p.name, f0(p.dia), f2(p.length), r.other || "(no structure in model)", f2(r.otherInv),
-    s.rim != null ? f2(s.rim - r.inv) : "", f2(s.sump), f2(s.n), f2(s.e), s.model || p.model];
+    s.rim != null ? f2(s.rim - r.inv) : "", f2(s.sump), f2(s.n), f2(s.e), s.model || p.model, noteOf(p, r.loc)];
 }
-const pipeCells = (p) => [p.name, mark(p.up.str, p.up.loc), f2(p.up.inv), mark(p.dn.str, p.dn.loc), f2(p.dn.inv), pct(p.slope), f2(p.up.inv - p.dn.inv), f2(p.length), f0(p.dia), p.size, p.material, p.model];
+const noteOf = (p, loc) => [p.unsure ? "check direction" : "", loc ? "matched by location" : "", p.nobox ? "no geometry" : ""].filter(Boolean).join("; ");
+const pipeCells = (p) => [p.name, mark(p.up.str || p.up.via, p.up.loc), f2(p.up.inv), mark(p.dn.str || p.dn.via, p.dn.loc), f2(p.dn.inv), pct(p.slope), f2(p.up.inv - p.dn.inv), f2(p.length), f0(p.dia), p.size, p.material, p.model, noteOf(p, p.up.loc || p.dn.loc)];
 
 function visible() {
   const q = $("f-text").value.trim().toLowerCase();
   if (tab === "inv") return result.rows.filter(r => !q || [r.s.name, r.pipe && r.pipe.name, r.other].some(x => String(x || "").toLowerCase().includes(q)));
-  return result.pipes.filter(p => !q || [p.name, p.up.str, p.dn.str, p.size].some(x => String(x || "").toLowerCase().includes(q)));
+  return result.pipes.filter(p => !q || [p.name, p.up.str || p.up.via, p.dn.str || p.dn.via, p.size].some(x => String(x || "").toLowerCase().includes(q)));
 }
 function renderTable() {
   if (!result) return;
@@ -416,6 +595,7 @@ window.addEventListener("message", async (ev) => {
   const reply = (o) => { try { ev.source.postMessage(Object.assign({ plateauResult: d.plateauCmd, from: "inverts" }, o), "*"); } catch (e) { log("reply", e); } };
   if (d.plateauCmd === "status") reply({ text: VERSION + " models=" + models.length + " result=" + (result ? "yes" : "no") });
   else if (d.plateauCmd === "run") { await run({ tol: d.tol }); reply({ text: $("status").textContent }); }
+  else if (d.plateauCmd === "debug") reply({ text: JSON.stringify(result ? result.pipes.map(p => [p.id, p.up.sid, p.dn.sid, p.unsure ? 1 : 0, p.up.str || p.up.via || "", p.dn.str || p.dn.via || ""]) : []) });
   else if (d.plateauCmd === "summary") reply({ text: result ? csvOf(tableRows(d.table === "pipes" ? "pipes" : "inv")) : "no result" });
 });
 
