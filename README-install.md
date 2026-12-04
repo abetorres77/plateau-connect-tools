@@ -1,6 +1,6 @@
 # PEI Tracker
 
-Trimble Connect 3D Viewer tool (build v2026.12.04a; first build was called "Color & Dates"). Sixth tool of the Plateau Tools extension, menu item **Tracker**.
+Trimble Connect 3D Viewer tool (build v2026.12.04b; first build was called "Color & Dates"). Sixth tool of the Plateau Tools extension, menu item **Tracker**.
 Modelled on Construsoft's "Color Models Extension for Trimble Connect" (https://marketplace.trimble.com/en/product/650979), plus installation dates saved in the Connect project.
 
 ## Files in this folder
@@ -34,7 +34,7 @@ Where the date goes: Trimble Connect's Property Set service.
 - The first save creates the library, sets a policy that lets every project member read and write, and registers the library with the project (Organizer tree `ProjectContext`, node `PSetLibs`) so Connect's own Properties panel can list it. **A project admin has to do that first save.**
 - Revit exports: the viewer selects the `Solid` leaves; the tool walks up to the element (`Element · Category`) and stores the date there.
 
-**Color model** paints by Saved color (default: each object in the color saved with its date), Installed / planned, month or week. In the last three, dates after the *As of* day count as planned. *Grey out objects without a date* dims everything else and is on by default. The legend rows and the table rows select the objects; **Export to Excel** downloads an .xlsx: sheet *Installed* (status Installed, dated today or earlier) and, when there are any, sheet *Planned*; date, status, color (cell filled with it), object, model, note, object id. The workbook is written by the page itself (no library). **CSV** exports the table as shown.
+**Color model** paints by Saved color (default: each object in the color saved with its date), Installed / planned, month or week. In the last three, dates after the *As of* day count as planned. *Grey out objects without a date* dims everything else and is on by default. The grey is only there while Tracker is open: closing the tool (the x, the Tools menu, or picking another panel in the viewer) takes the grey off and leaves the saved colors on the model. The legend rows and the table rows select the objects; **Export to Excel** downloads an .xlsx: sheet *Installed* (status Installed, dated today or earlier) and, when there are any, sheet *Planned*; date, status, color (cell filled with it), object, model, note, object id. The workbook is written by the page itself (no library). **CSV** exports the table as shown.
 
 Colors are painted from the saved dates each time. They are not stored in the model.
 
