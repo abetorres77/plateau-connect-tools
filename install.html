@@ -44,6 +44,7 @@
   td.num, th.num { text-align: right; }
   tr.sel { cursor: pointer; } tr.sel:hover td { background: #fffbe6; } tr.active td { background: #fdf1bf; }
   tr.off td { color: var(--soft); }
+  body:not(.admin) #d-clear, body:not(.admin) .ckc { display: none; }
   .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0,0,0,.25); vertical-align: -2px; margin-right: 6px; }
   .big { font-size: 20px; font-weight: 700; line-height: 1.2; }
   [hidden] { display: none !important; }
@@ -61,8 +62,6 @@
   <div id="view-connecting" class="card">Connecting to Trimble Connect…</div>
 
   <div id="app" hidden>
-    <div class="tabs" id="maintabs"><button class="active" data-tab="dates">Installation date</button><button data-tab="prop">Color by property</button></div>
-
     <!-- ===================== Installation dates ===================== -->
     <div id="tab-dates">
       <div class="card">
@@ -78,13 +77,14 @@
           <button class="secondary small" id="d-xlsx" title="Excel workbook of what is installed">Export to Excel</button>
           <button class="ghost small" id="d-clear" title="Deletes the dates checked in the list. Nothing checked: the dates of the objects selected in the model. Nothing checked or selected: every saved date (asks first).">Delete saved dates</button>
         </div>
+        <div class="muted" id="d-role"></div>
         <div class="status" id="d-msg"></div>
 
         <div class="row" style="margin-top:10px">
           <h2 style="flex:1;margin:0">Saved dates <span class="muted" id="d-count"></span></h2>
           <input type="search" id="d-filter" placeholder="Find object, model, note…" style="min-width:120px">
         </div>
-        <div class="table-scroll"><table id="d-tbl"><thead><tr><th><input type="checkbox" id="d-all" title="Check every date shown"></th><th></th><th>Date</th><th>Status</th><th>Object</th><th>Model</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+        <div class="table-scroll"><table id="d-tbl"><thead><tr><th class="ckc"><input type="checkbox" id="d-all" title="Check every date shown"></th><th></th><th>Date</th><th>Status</th><th>Object</th><th>Model</th><th>Note</th></tr></thead><tbody></tbody></table></div>
         <div class="muted">Check the dates you want to delete, then <b>Delete saved dates</b>. Click a row to select the object and zoom to it. Grey rows belong to a model that is not loaded.</div>
 
         <details style="margin-top:8px">
@@ -96,7 +96,7 @@
           <div class="row">
             <div><label>Color the model by</label><select id="c-mode"><option value="color">Saved color</option><option value="status">Installed / planned</option><option value="month">Month installed</option><option value="week">Week installed</option></select></div>
             <div><label>As of</label><input type="date" id="c-asof" title="Dates after this day count as planned (not used with Saved color)"></div>
-            <label class="inline"><input type="checkbox" id="c-grey"> Grey out objects without a date</label>
+            <label class="inline"><input type="checkbox" id="c-grey" checked> Grey out objects without a date</label>
           </div>
           <div class="row">
             <button class="small" id="c-apply">Color model</button>
@@ -110,40 +110,12 @@
       </div>
     </div>
 
-    <!-- ===================== Color by property ===================== -->
-    <div id="tab-prop" hidden>
-      <div class="card">
-        <h2>Color the model by a property</h2>
-        <div class="muted">Reads every object in the loaded models, then colors them by the values of the property you pick.</div>
-        <div class="row">
-          <button id="p-scan">Read model properties</button>
-          <div class="grow"><label>Find a property</label><input type="search" id="p-find" placeholder="type part of the name…"></div>
-        </div>
-        <div class="row"><div class="grow"><label>Property</label><select id="p-key" disabled><option value="">(read the model first)</option></select></div></div>
-        <div class="row">
-          <button id="p-apply" disabled>Color model</button>
-          <button class="ghost small" id="p-reset">Reset colors</button>
-          <label class="inline"><input type="checkbox" id="p-grey" checked> Grey out the rest</label>
-        </div>
-        <div class="row">
-          <button class="ghost small" id="p-export" disabled title="Value, color and count; edit the colors in Excel">Export colors (CSV)</button>
-          <button class="ghost small" id="p-import" disabled title="A CSV with a value column and a #RRGGBB color column">Import colors (CSV)</button>
-          <input type="file" id="p-file" accept=".csv,.txt" hidden>
-        </div>
-        <div class="status" id="p-msg"></div>
-      </div>
-      <div class="card" id="p-card" hidden>
-        <div class="muted" id="p-count"></div>
-        <div class="table-scroll" style="max-height:52vh"><table id="p-tbl"><thead><tr><th>Color</th><th>Value</th><th class="num">Objects</th></tr></thead><tbody></tbody></table></div>
-        <div class="muted">Click a value to select its objects. Change a color, then <b>Color model</b> again.</div>
-      </div>
-    </div>
   </div>
 </main>
 <script type="module">
 import * as WorkspaceAPI from "./trimbleconnect.workspace.api.js";
 
-const VERSION = "v2026.11.19d";
+const VERSION = "v2026.12.04a";
 const DEFAULT_COLOR = { Installed: "#1e8a44", Planned: "#0063a3" };
 const isHex = (s) => /^#[0-9a-f]{6}$/i.test(s || "");
 const LIB_NAME = "PEI Install Tracking", DEF_ID = "installation", DEF_NAME = "PEI Installation";
@@ -192,19 +164,6 @@ function download(name, text, mime) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 const csvCell = (v) => { const s = String(v == null ? "" : v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-function parseCsv(text) {
-  const rows = []; let row = [], cur = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
-    else if (c === '"') q = true;
-    else if (c === "," || c === ";" || c === "\t") { row.push(cur); cur = ""; }
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); cur = ""; if (row.some(x => x !== "")) rows.push(row); row = []; }
-    else cur += c;
-  }
-  row.push(cur); if (row.some(x => x !== "")) rows.push(row);
-  return rows;
-}
 async function pool(list, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const k = i++; await fn(list[k], k); } })); }
 // IFC GUIDs: Connect's own property panel links use the 22-character form
 function compressGuid(uuid) {
@@ -254,6 +213,7 @@ async function init() {
   $("d-date").value = today(); $("c-asof").value = today();
   await refreshModels();
   try { updateSelCount(await API.viewer.getSelection()); } catch (e) { /* ignore */ }
+  adminReady = checkAdmin();
   loadRecords(false).catch(e => { log("load", e); msg("d-msg", "Could not read the saved dates: " + e.message, "err"); });
 }
 async function refreshModels() {
@@ -263,7 +223,6 @@ async function onModelsChanged() {
   const before = models.map(m => m.id).join("|");
   await refreshModels();
   if (models.map(m => m.id).join("|") === before) return;
-  scan = null; fillKeys();
   await resolveRuntime();
   renderDates();
 }
@@ -356,11 +315,42 @@ async function findStore() {
   const reg = regions.find(r => String(r.location || "").toLowerCase() === loc) || regions.find(r => r.isMaster) || {};
   store = {
     pset: (reg["pset-api"] || "https://pset-api.us-east-1.connect.trimble.com/v1/").replace(/\/$/, ""),
+    tc: (reg["tc-api"] || "https://app.connect.trimble.com/tc/api/2.0/").replace(/\/$/, ""),
     org: (reg["org-api"] || "https://org-api.us-east-1.connect.trimble.com/v1/").replace(/\/$/, ""),
     libId: "pei-install-" + p.id, ready: false, exists: null, notes: []
   };
   return store;
 }
+// ---- only project admins may delete saved dates ----
+// The property set service has no separate delete permission (a delete is a write with deleted:true), so the rule is
+// enforced here: the role comes from the project's user list, and anything that cannot be confirmed counts as "not admin".
+let isAdmin = false, adminReady = null;
+const ADMIN_ONLY = "Only project admins can delete saved dates.";
+async function checkAdmin() {
+  let why = "";
+  try {
+    const s = await findStore(), p = await getProject();
+    const me = await api(s.tc, "/users/me");
+    if (!me.ok || !me.body || !me.body.id) throw new Error("users/me " + errText(me));
+    const ur = await api(s.tc, "/projects/" + encodeURIComponent(p.id) + "/users");
+    if (!ur.ok) throw new Error("project users " + errText(ur));
+    const list = Array.isArray(ur.body) ? ur.body : ((ur.body && (ur.body.items || ur.body.users)) || []);
+    const mail = String(me.body.email || "").toLowerCase();
+    const mine = list.find(u => u && u.id === me.body.id) || (mail ? list.find(u => u && String(u.email || "").toLowerCase() === mail) : null);
+    if (!mine) throw new Error("you are not in the project's user list");
+    isAdmin = /^admin$/i.test(String(mine.role || ""));
+  } catch (e) { log("role check", e); why = e && e.message ? e.message : String(e); isAdmin = false; }
+  document.body.classList.toggle("admin", isAdmin);
+  $("d-role").textContent = isAdmin ? "" : (why ? "Deleting is for project admins, and your role could not be confirmed (" + why + ")." : ADMIN_ONLY);
+  if (!isAdmin) { checked.clear(); armed = 0; }
+  return isAdmin;
+}
+async function mayDelete() {
+  if (adminReady) await adminReady;
+  if (isAdmin) return true;
+  msg("d-msg", ADMIN_ONLY, "warn"); return false;
+}
+
 const DEF = {
   id: DEF_ID, name: DEF_NAME, types: [],
   i18n: { "en-US": { name: DEF_NAME, props: { installDate: "Installation Date", status: "Status", color: "Color", note: "Note", objectName: "Object", modelName: "Model", externalId: "Object ID" } } },
@@ -505,6 +495,7 @@ async function descendants(modelId, id) {
 let busy = false;
 async function saveSelection(clear) {
   if (busy) return;
+  if (clear && !(await mayDelete())) return;
   const date = $("d-date").value;
   if (!clear && !isDate(date)) { msg("d-msg", "Pick the installation date first.", "warn"); return; }
   busy = true; $("d-save").disabled = true; $("d-clear").disabled = true;
@@ -578,6 +569,7 @@ const checked = new Set();          // links ticked in the saved-dates list
 const updateDeleteLabel = () => { if (!armed) $("d-clear").textContent = checked.size ? "Delete checked (" + checked.size + ")" : "Delete saved dates"; };
 const disarm = () => { armed = 0; updateDeleteLabel(); };
 async function deleteClick() {
+  if (!(await mayDelete())) return;
   if (checked.size) { disarm(); return deleteAll([...checked].map(k => records.get(k)).filter(Boolean)); }
   let n = 0;
   try { n = ((await API.viewer.getSelection()) || []).reduce((a, g) => a + ((g.objectRuntimeIds || []).length), 0); } catch (e) { /* ignore */ }
@@ -592,6 +584,7 @@ async function deleteClick() {
   disarm(); await deleteAll();
 }
 async function deleteAll(list) {
+  if (!(await mayDelete())) return;
   if (busy) return; busy = true; $("d-save").disabled = true; $("d-clear").disabled = true;
   try {
     msg("d-msg", "Deleting the saved dates…");
@@ -676,7 +669,7 @@ function visibleRecords() {
 }
 function renderDates() {
   const list = visibleRecords();
-  $("d-tbl").querySelector("tbody").innerHTML = list.map((r, i) => '<tr class="sel' + (r.rt ? "" : " off") + '" data-i="' + i + '"><td><input type="checkbox" class="ck" data-link="' + esc(r.link) + '"' + (checked.has(r.link) ? " checked" : "") + '></td><td><span class="sw" style="background:' + recColor(r) + ';margin:0"></span></td><td>' + esc(r.installDate) + "</td><td>" + esc(r.status) + "</td><td>" + esc(r.objectName) + "</td><td>" + esc(r.modelName) + "</td><td>" + esc(r.note) + "</td></tr>").join("");
+  $("d-tbl").querySelector("tbody").innerHTML = list.map((r, i) => '<tr class="sel' + (r.rt ? "" : " off") + '" data-i="' + i + '"><td class="ckc"><input type="checkbox" class="ck" data-link="' + esc(r.link) + '"' + (checked.has(r.link) ? " checked" : "") + '></td><td><span class="sw" style="background:' + recColor(r) + ';margin:0"></span></td><td>' + esc(r.installDate) + "</td><td>" + esc(r.status) + "</td><td>" + esc(r.objectName) + "</td><td>" + esc(r.modelName) + "</td><td>" + esc(r.note) + "</td></tr>").join("");
   for (const k of [...checked]) if (!records.has(k)) checked.delete(k);
   $("d-all").checked = list.length > 0 && list.every(r => checked.has(r.link));
   updateDeleteLabel();
@@ -750,130 +743,7 @@ function exportXlsx() {
   msg("d-msg", "Excel file downloaded: " + w.installed + " installed" + (w.planned ? ", " + w.planned + " planned (second sheet)" : "") + ".", "ok");
 }
 
-// =====================================================================================
-// Color by property
-// =====================================================================================
-let scan = null;                    // { keys: Map key -> Map value -> [{modelId,id}], count }
-let propRows = [];                  // current value rows { value, count, color, objs }
-const USFT_MM = 304.800609601;
-function fmtValue(p) {
-  const v = p.value; if (v == null || v === "") return "";
-  if (typeof v === "number") {
-    if (p.type === 0) return (v / USFT_MM).toFixed(2) + " ft";
-    if (p.type === 1) return (v * 10.7638673611).toFixed(1) + " sf";
-    if (p.type === 2) return (v * 1.3079506193).toFixed(2) + " CY";
-    if (p.type === 8) { const d = new Date(v > 1e11 ? v : v * 1000); return isNaN(d) ? String(v) : d.toISOString().slice(0, 10); }
-    return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
-  }
-  return String(v).trim();
-}
-async function scanModels() {
-  if (busy) return; busy = true; $("p-scan").disabled = true;
-  try {
-    await refreshModels();
-    if (!models.length) { msg("p-msg", "No models loaded in the viewer.", "warn"); return; }
-    const keys = new Map(); let count = 0;
-    for (const m of models) {
-      msg("p-msg", "Listing objects in " + m.name + "…");
-      const all = await allIds(m);
-      for (let i = 0; i < all.ids.length; i += CHUNK) {
-        msg("p-msg", "Reading " + m.name + "… " + i + " / " + all.ids.length);
-        for (const o of ((await API.viewer.getObjectProperties(all.modelId, all.ids.slice(i, i + CHUNK))) || [])) {
-          count++;
-          const ref = { modelId: all.modelId, id: o.id };
-          for (const s of (o.properties || [])) {
-            if (/^(revit material|3d visualization)$/i.test(s.name)) continue;
-            for (const p of (s.properties || [])) {
-              const val = fmtValue(p); if (val === "") continue;
-              const key = s.name + " · " + p.name;
-              let vm = keys.get(key); if (!vm) { vm = new Map(); keys.set(key, vm); }
-              let arr = vm.get(val); if (!arr) { arr = []; vm.set(val, arr); }
-              arr.push(ref);
-            }
-          }
-        }
-      }
-    }
-    scan = { keys, count };
-    fillKeys();
-    msg("p-msg", "Read " + count + " objects, " + keys.size + " properties. Pick a property.", "ok");
-  } catch (e) { log("scan", e); msg("p-msg", "Could not read the model: " + (e && e.message ? e.message : e), "err"); }
-  finally { busy = false; $("p-scan").disabled = false; }
-}
-function fillKeys() {
-  const sel = $("p-key"), keep = sel.value, q = $("p-find").value.trim().toLowerCase();
-  sel.innerHTML = "";
-  if (!scan) { sel.disabled = true; sel.innerHTML = '<option value="">(read the model first)</option>'; $("p-card").hidden = true; for (const id of ["p-apply", "p-export", "p-import"]) $(id).disabled = true; return; }
-  const list = [...scan.keys].map(([key, vm]) => ({ key, n: [...vm.values()].reduce((a, b) => a + b.length, 0), d: vm.size }))
-    .filter(k => !q || k.key.toLowerCase().includes(q)).sort((a, b) => b.n - a.n || (a.key < b.key ? -1 : 1));
-  const first = document.createElement("option"); first.value = ""; first.textContent = "(choose from " + list.length + " properties)"; sel.appendChild(first);
-  for (const k of list) { const o = document.createElement("option"); o.value = k.key; o.textContent = k.key + "  (" + k.d + " values, " + k.n + " objects)"; sel.appendChild(o); }
-  sel.disabled = false;
-  if (list.some(k => k.key === keep)) sel.value = keep;
-}
-const mapKey = (key) => "plateau:colors:" + key;
-function pickKey() {
-  const key = $("p-key").value;
-  const on = !!(scan && key);
-  for (const id of ["p-apply", "p-export", "p-import"]) $(id).disabled = !on;
-  $("p-card").hidden = !on;
-  if (!on) { propRows = []; return; }
-  let saved = {}; try { saved = JSON.parse(localStorage.getItem(mapKey(key)) || "{}"); } catch (e) { /* ignore */ }
-  const numeric = (s) => { const n = parseFloat(s); return isNaN(n) ? null : n; };
-  let rows = [...scan.keys.get(key)].map(([value, objs]) => ({ value, objs, count: objs.length }));
-  const allNum = rows.every(r => numeric(r.value) != null);
-  rows.sort((a, b) => allNum ? numeric(a.value) - numeric(b.value) : (b.count - a.count || (a.value < b.value ? -1 : 1)));
-  if (rows.length > 200) {          // keep the table usable: the 199 biggest values, the rest together
-    const big = [...rows].sort((a, b) => b.count - a.count), keepSet = new Set(big.slice(0, 199)), rest = big.slice(199);
-    rows = rows.filter(r => keepSet.has(r));
-    rows.push({ value: "(" + rest.length + " other values)", objs: rest.flatMap(r => r.objs), count: rest.reduce((n, r) => n + r.count, 0), other: true });
-  }
-  rows.forEach((r, i) => { r.color = saved[r.value] || (r.other ? "#9aa0ab" : PALETTE[i % PALETTE.length]); });
-  propRows = rows;
-  renderProp();
-}
-function renderProp() {
-  $("p-tbl").querySelector("tbody").innerHTML = propRows.map((r, i) => '<tr class="sel" data-i="' + i + '"><td><input type="color" data-i="' + i + '" value="' + esc(r.color) + '"></td><td>' + esc(r.value) + '</td><td class="num">' + r.count + "</td></tr>").join("");
-  $("p-count").textContent = propRows.length + " value" + (propRows.length === 1 ? "" : "s") + " of " + $("p-key").value;
-}
-function saveMapping() {
-  const o = {}; for (const r of propRows) o[r.value] = r.color;
-  try { localStorage.setItem(mapKey($("p-key").value), JSON.stringify(o)); } catch (e) { /* ignore */ }
-}
-async function colorByProp() {
-  if (!propRows.length) return;
-  msg("p-msg", "Coloring…");
-  try {
-    await resetColors(); dateColorsOn = false;
-    if ($("p-grey").checked) {
-      const has = new Map(); for (const r of propRows) for (const o of r.objs) { if (!has.has(o.modelId)) has.set(o.modelId, new Set()); has.get(o.modelId).add(o.id); }
-      for (const m of models) { const all = await allIds(m), skip = has.get(all.modelId) || new Set(); await paint(all.modelId, all.ids.filter(id => !skip.has(id)), GREY); }
-    }
-    let n = 0;
-    for (const r of propRows) for (const g of groupByModel(r.objs)) { await paint(g.modelId, g.objectRuntimeIds, r.color); n += g.objectRuntimeIds.length; }
-    saveMapping();
-    msg("p-msg", "Colored " + n + " objects by " + $("p-key").value + ".", "ok");
-  } catch (e) { log("colorByProp", e); msg("p-msg", "Could not color the model: " + (e && e.message ? e.message : e), "err"); }
-}
-function importColors(text) {
-  const rows = parseCsv(text); let hit = 0;
-  for (const row of rows) {
-    const ci = row.findIndex(c => /^#?[0-9a-f]{6}$/i.test(c.trim())); if (ci < 0) continue;
-    const color = "#" + row[ci].trim().replace("#", "").toLowerCase();
-    const value = (row.find((c, i) => i !== ci && c.trim() !== "") || "").trim();
-    const r = propRows.find(x => x.value === value) || propRows.find(x => x.value.toLowerCase() === value.toLowerCase());
-    if (r) { r.color = color; hit++; }
-  }
-  renderProp(); saveMapping();
-  msg("p-msg", hit ? hit + " color" + (hit === 1 ? "" : "s") + " imported. Click Color model." : "No row of that file matched a value of this property (need a value column and a #RRGGBB column).", hit ? "ok" : "warn");
-}
-const colorsCsv = () => [["Value", "Color", "Objects"]].concat(propRows.map(r => [r.value, r.color, r.count])).map(r => r.map(csvCell).join(",")).join("\r\n");
-
 // ---- wiring ----
-for (const b of document.querySelectorAll("#maintabs button")) b.addEventListener("click", () => {
-  for (const x of document.querySelectorAll("#maintabs button")) x.classList.toggle("active", x === b);
-  $("tab-dates").hidden = b.dataset.tab !== "dates"; $("tab-prop").hidden = b.dataset.tab !== "prop";
-});
 $("d-save").addEventListener("click", () => saveSelection(false));
 $("d-clear").addEventListener("click", deleteClick);
 $("d-reload").addEventListener("click", () => loadRecords(true).catch(e => msg("d-msg", "Could not read the saved dates: " + e.message, "err")));
@@ -895,23 +765,13 @@ $("d-tbl").addEventListener("click", (ev) => {
   selectObjects(groupByModel([r.rt]), true);
 });
 $("d-legend").addEventListener("click", (ev) => { const tr = ev.target.closest("tr.sel"); if (!tr) return; const b = legend[+tr.dataset.i]; if (b) selectObjects(groupByModel(b.recs.filter(r => r.rt).map(r => r.rt)), false); });
-$("p-scan").addEventListener("click", scanModels);
-$("p-find").addEventListener("input", () => { fillKeys(); pickKey(); });
-$("p-key").addEventListener("change", pickKey);
-$("p-apply").addEventListener("click", colorByProp);
-$("p-reset").addEventListener("click", async () => { await resetColors(); dateColorsOn = false; msg("p-msg", "Colors reset."); });
-$("p-export").addEventListener("click", () => download("colors_" + $("p-key").value.replace(/[^\w]+/g, "_") + ".csv", colorsCsv(), "text/csv"));
-$("p-import").addEventListener("click", () => $("p-file").click());
-$("p-file").addEventListener("change", async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importColors(await f.text()); });
-$("p-tbl").addEventListener("input", (ev) => { const i = ev.target.dataset && ev.target.dataset.i; if (i != null && ev.target.type === "color") { propRows[+i].color = ev.target.value; saveMapping(); } });
-$("p-tbl").addEventListener("click", (ev) => { if (ev.target.type === "color") return; const tr = ev.target.closest("tr.sel"); if (!tr) return; const r = propRows[+tr.dataset.i]; if (r) selectObjects(groupByModel(r.objs), false); });
 
 // diagnostic / automation hook (harness and browser automation post from the top frame)
 window.addEventListener("message", async (ev) => {
   const d = ev.data; if (!d || !d.plateauCmd) return;
   const reply = (o) => { try { ev.source.postMessage(Object.assign({ plateauResult: d.plateauCmd, from: "install" }, o), "*"); } catch (e) { log("reply", e); } };
   const c = d.plateauCmd;
-  if (c === "status") reply({ text: VERSION + " models=" + models.length + " records=" + records.size + " scan=" + (scan ? scan.count : "no") });
+  if (c === "status") reply({ text: VERSION + " models=" + models.length + " records=" + records.size + " admin=" + (adminReady ? (await adminReady) : "?") });
   else if (c === "saveDate") { if (d.date) $("d-date").value = d.date; if (d.status) { $("d-status").value = d.status; statusColor(); } if (d.color) $("d-color").value = d.color; await saveSelection(false); reply({ text: $("d-msg").textContent }); }
   else if (c === "checkFirst") { visibleRecords().slice(0, d.n || 1).forEach(r => checked.add(r.link)); renderDates(); reply({ text: $("d-clear").textContent + " | boxes ticked in the table: " + document.querySelectorAll("#d-tbl .ck:checked").length }); }
   else if (c === "deleteAll") { await deleteAll(); reply({ text: $("d-msg").textContent }); }
@@ -921,9 +781,6 @@ window.addEventListener("message", async (ev) => {
   else if (c === "colorDates") { if (d.mode) $("c-mode").value = d.mode; if (d.asof) $("c-asof").value = d.asof; await colorByDates(); reply({ text: $("c-msg").textContent + " | " + legend.map(b => b.label + "=" + b.recs.length + " " + b.color).join(", ") }); }
   else if (c === "records") reply({ text: datesCsv() });
   else if (c === "xlsx") { const w = buildXlsx(); let b = ""; for (const v of w.bytes) b += String.fromCharCode(v); reply({ text: "XLSX installed=" + w.installed + " planned=" + w.planned + " " + btoa(b) }); }
-  else if (c === "scan") { await scanModels(); reply({ text: $("p-msg").textContent }); }
-  else if (c === "colorProp") { $("p-find").value = ""; fillKeys(); $("p-key").value = d.key || ""; pickKey(); await colorByProp(); reply({ text: $("p-msg").textContent + " | " + colorsCsv().replace(/\r\n/g, " / ") }); }
-  else if (c === "importColors") { importColors(d.csv || ""); reply({ text: $("p-msg").textContent }); }
   else if (c === "reset") { await resetColors(); reply({ text: "reset" }); }
 });
 
