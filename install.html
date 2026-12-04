@@ -115,7 +115,7 @@
 <script type="module">
 import * as WorkspaceAPI from "./trimbleconnect.workspace.api.js";
 
-const VERSION = "v2026.12.04a";
+const VERSION = "v2026.12.04b";
 const DEFAULT_COLOR = { Installed: "#1e8a44", Planned: "#0063a3" };
 const isHex = (s) => /^#[0-9a-f]{6}$/i.test(s || "");
 const LIB_NAME = "PEI Install Tracking", DEF_ID = "installation", DEF_NAME = "PEI Installation";
@@ -129,12 +129,15 @@ $("ver").textContent = VERSION;
 
 // ---- shared tool chrome (same behaviour as the other Plateau viewer tools) ----
 (function () {
-  let hiddenSince = null;
-  function goMenu() { try { localStorage.setItem("plateau:viewerTool", "menu"); } catch (e) { /* ignore */ } location.replace("./index.html?v=" + Date.now()); }
+  let hiddenSince = null, left = false;
+  // the grey-out belongs to Tracker being open: take it off before leaving (saved colors stay on the model)
+  const leave = () => Promise.race([Promise.resolve().then(() => window.plateauLeave && window.plateauLeave()).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
+  let going = false;
+  async function goMenu() { if (going) return; going = true; await leave(); try { localStorage.setItem("plateau:viewerTool", "menu"); } catch (e) { /* ignore */ } location.replace("./index.html?v=" + Date.now()); }
   function poll() {
     const r = document.documentElement.getBoundingClientRect();
     const hidden = window.innerWidth === 0 || window.innerHeight === 0 || r.width === 0 || r.height === 0;
-    if (hidden) { if (hiddenSince == null) hiddenSince = Date.now(); return; }
+    if (hidden) { if (hiddenSince == null) hiddenSince = Date.now(); else if (Date.now() - hiddenSince > 400 && !left) { left = true; leave(); } return; }
     if (hiddenSince != null && Date.now() - hiddenSince > 400) goMenu();
     hiddenSince = null;
   }
@@ -264,7 +267,20 @@ async function paint(modelId, ids, color) {
   }
   if (color !== "reset") painted.push({ modelId, ids });
 }
+let datePaint = [];                 // [{modelId, ids, color}] what the last date coloring painted
+let greyed = [];                    // [{modelId, ids}] greyed out because they have no date
+async function ungrey() {
+  const was = greyed; greyed = [];
+  for (const g of was) {
+    try { await paint(g.modelId, g.ids, "reset"); } catch (e) { log("ungrey", e); }
+    painted = painted.filter(p => p.ids !== g.ids);
+  }
+  // a recursive reset on a parent node also clears the dated objects under it: put the saved colors back
+  if (was.length && dateColorsOn) for (const p of datePaint) { try { await paint(p.modelId, p.ids, p.color); } catch (e) { log("repaint", e); } }
+}
+window.plateauLeave = ungrey;
 async function resetColors() {
+  greyed = [];
   const was = painted; painted = [];
   for (const p of was) { try { await paint(p.modelId, p.ids, "reset"); } catch (e) { log("reset", e); } }
   painted = [];
@@ -653,10 +669,13 @@ async function colorByDates() {
     if ($("c-grey").checked) {
       for (const m of models) {
         const all = await allIds(m), skip = colored.get(m.id) || colored.get(all.modelId) || new Set();
-        await paint(all.modelId, all.ids.filter(id => !skip.has(id)), GREY);
+        const rest = all.ids.filter(id => !skip.has(id));
+        await paint(all.modelId, rest, GREY);
+        if (rest.length) greyed.push({ modelId: all.modelId, ids: rest });
       }
     }
-    for (const b of legend) for (const p of (b.paint || [])) await paint(p.modelId, p.ids, b.color);
+    datePaint = [];
+    for (const b of legend) for (const p of (b.paint || [])) { await paint(p.modelId, p.ids, b.color); datePaint.push({ modelId: p.modelId, ids: p.ids, color: b.color }); }
     dateColorsOn = true;
     const missing = [...records.values()].filter(r => !r.rt).length;
     msg("c-msg", "Colored " + shown + " object" + (shown === 1 ? "" : "s") + (missing ? "; " + missing + " saved date" + (missing === 1 ? " is" : "s are") + " on objects not in the loaded models" : "") + ".", "ok");
@@ -781,6 +800,7 @@ window.addEventListener("message", async (ev) => {
   else if (c === "colorDates") { if (d.mode) $("c-mode").value = d.mode; if (d.asof) $("c-asof").value = d.asof; await colorByDates(); reply({ text: $("c-msg").textContent + " | " + legend.map(b => b.label + "=" + b.recs.length + " " + b.color).join(", ") }); }
   else if (c === "records") reply({ text: datesCsv() });
   else if (c === "xlsx") { const w = buildXlsx(); let b = ""; for (const v of w.bytes) b += String.fromCharCode(v); reply({ text: "XLSX installed=" + w.installed + " planned=" + w.planned + " " + btoa(b) }); }
+  else if (c === "leave") { await ungrey(); reply({ text: "left" }); }
   else if (c === "reset") { await resetColors(); reply({ text: "reset" }); }
 });
 
