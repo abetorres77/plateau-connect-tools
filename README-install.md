@@ -1,6 +1,6 @@
 # PEI Tracker
 
-Trimble Connect 3D Viewer tool (build v2026.11.19d; first build was called "Color & Dates"). Sixth tool of the Plateau Tools extension, menu item **Tracker**.
+Trimble Connect 3D Viewer tool (build v2026.12.04a; first build was called "Color & Dates"). Sixth tool of the Plateau Tools extension, menu item **Tracker**.
 Modelled on Construsoft's "Color Models Extension for Trimble Connect" (https://marketplace.trimble.com/en/product/650979), plus installation dates saved in the Connect project.
 
 ## Files in this folder
@@ -20,7 +20,7 @@ The menu entry lives in `Y:\Private\abe.torres\Claude Drive\Trimble Connect\inde
 
 One window: selected count, date, color, **Save**; **Export to Excel**; **Delete saved dates**; the list of saved dates. Status / note, the other coloring modes, Reload and CSV are under *More options*. The model is painted from the saved colors whenever the dates are read.
 
-**Delete saved dates**: tick the checkboxes in the saved-dates list (the header box ticks every date shown) and it deletes those; with nothing ticked but objects selected in the model it deletes their dates; with nothing selected it asks for a second click and then deletes every saved date in the project.
+**Delete saved dates** (project admins only; the button and the checkboxes are hidden for everyone else): tick the checkboxes in the saved-dates list (the header box ticks every date shown) and it deletes those; with nothing ticked but objects selected in the model it deletes their dates; with nothing selected it asks for a second click and then deletes every saved date in the project.
 
 1. Select objects in the viewer.
 2. Pick the date and the color (Installed or Planned, optional note). The last color used is remembered per status.
@@ -34,17 +34,9 @@ Where the date goes: Trimble Connect's Property Set service.
 - The first save creates the library, sets a policy that lets every project member read and write, and registers the library with the project (Organizer tree `ProjectContext`, node `PSetLibs`) so Connect's own Properties panel can list it. **A project admin has to do that first save.**
 - Revit exports: the viewer selects the `Solid` leaves; the tool walks up to the element (`Element · Category`) and stores the date there.
 
-**Color model** paints by Saved color (default: each object in the color saved with its date), Installed / planned, month or week. In the last three, dates after the *As of* day count as planned. *Grey out objects without a date* dims everything else. The legend rows and the table rows select the objects; **Export to Excel** downloads an .xlsx: sheet *Installed* (status Installed, dated today or earlier) and, when there are any, sheet *Planned*; date, status, color (cell filled with it), object, model, note, object id. The workbook is written by the page itself (no library). **CSV** exports the table as shown.
+**Color model** paints by Saved color (default: each object in the color saved with its date), Installed / planned, month or week. In the last three, dates after the *As of* day count as planned. *Grey out objects without a date* dims everything else and is on by default. The legend rows and the table rows select the objects; **Export to Excel** downloads an .xlsx: sheet *Installed* (status Installed, dated today or earlier) and, when there are any, sheet *Planned*; date, status, color (cell filled with it), object, model, note, object id. The workbook is written by the page itself (no library). **CSV** exports the table as shown.
 
 Colors are painted from the saved dates each time. They are not stored in the model.
-
-## Color by property tab
-
-1. **Read model properties** scans every object of the loaded models.
-2. Pick a property; each value gets a color (click a swatch to change it).
-3. **Color model**.
-
-**Export colors (CSV)** / **Import colors (CSV)**: a value column and a `#RRGGBB` column, so the list can be edited in Excel. The mapping is remembered per property in the browser.
 
 ## Test offline
 
@@ -53,13 +45,19 @@ cd "Y:\Private\abe.torres\Claude Drive\Color by property"
 python -m http.server 8791
 ```
 
-Open `http://127.0.0.1:8791/harness-install.html?auto=1`. The harness runs the whole script and logs it (fake viewer with a Revit-style model and a flat Civil 3D model, in-memory fake property-set / organizer services). `&member=1` = the library already exists and deletes are refused.
+Open `http://127.0.0.1:8791/harness-install.html?auto=1`. The harness runs the whole script and logs it (fake viewer with a Revit-style model and a flat Civil 3D model, in-memory fake property-set / organizer services). `&member=1` = the user is not a project admin: the library already exists and deleting is refused.
+
+## Admin-only delete
+
+The role is read with the access token: `GET {tc-api}/users/me`, then `GET {tc-api}/projects/{id}/users` and the entry's `role` (`ADMIN`). If either call fails the user counts as not an admin and the reason is shown under the buttons. The property set service has no separate delete permission (a delete is a write with `deleted: true`), so this rule lives in the tool, not on the server.
 
 ## Not yet verified in real Connect
+
+- That `projects/{id}/users` answers for a non-admin member and that the role field reads `ADMIN`.
 
 - That the extension's access token is accepted by pset-api / org-api.
 - The id format `convertToObjectIds` returns (the tool compresses 36-character GUIDs to the 22-character IFC form for .ifc models only).
 - That the set shows in Connect's native Properties panel.
-- That `setObjectState` with `recursive: true` colors the geometry under a Revit element (the date coloring also passes the child ids explicitly; the property coloring relies on `recursive`).
+- That `setObjectState` with `recursive: true` colors the geometry under a Revit element (the date coloring also passes the child ids explicitly).
 - Licence: Connect's own UI needs Business Premium to apply property sets.
 - Dates follow the object's permanent id; a new model version that changes ids loses them.
